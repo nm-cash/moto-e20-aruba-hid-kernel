@@ -1,0 +1,17 @@
+# Never commit private signing keys, temporary builds, or downloaded APKs/toolchains
+*.pem
+*.key
+*.jks
+*.keystore
+out/
+toolchain/
+sysroot/
+apks/
+kernel-sprd/
+KernelSU-v0.9.5/
+release/boot.img
+hid-keychain/hid-keychaind
+device-scripts/ksu-sepol64
+*.tmp
+*.log
+.DS_Store

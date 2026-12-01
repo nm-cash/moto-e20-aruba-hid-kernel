@@ -1,0 +1,19 @@
+License and Provenance Notice
+=============================
+
+- Kernel patches (`patches/kernel-sprd-ksu-v2.patch`) are derived from the Linux
+  kernel / MotorolaMobilityLLC/kernel-sprd (`MMI-RONS31.267-94-14`) and are
+  licensed under the GNU General Public License v2.0 (GPL-2.0-only).
+
+- KernelSU patches (`patches/kernelsu-v095-aruba-v2.patch`) are derived from
+  tiann/KernelSU (`v0.9.5`, commit `b766b98513b5a7eb33bc1c4a76b5702bf1288f07`)
+  and are licensed under the GNU General Public License v2.0 / v3.0 in
+  accordance with upstream KernelSU licensing.
+
+- Original scripts, documentation, `hid-keychain/hid-keychaind.c`, and helper
+  utilities in this repository are licensed under the GNU General Public License
+  v3.0 (GPL-3.0-or-later).
+
+- Hardware unlock payloads, paired 32-bit KernelSU manager APK, and ARMv7 `ksud`
+  provenance belong to `daddyparodz/moto-e20-aruba-unlock` and upstream
+  `tiann/KernelSU`.
