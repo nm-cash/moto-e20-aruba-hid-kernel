@@ -47,11 +47,12 @@ Compared to a bare `CONFIG_USB_CONFIGFS_F_HID=y` + KernelSU build, this v2 kerne
 - [`config/`](config/) — Full `kernel.config` and exact diff vs stock
 - [`hid-keychain/`](hid-keychain/) — Freestanding ARM64 static loopback-only (`127.0.0.1:8787`) web UI with XKB-verified **LATAM**, **ES**, and **US** USB HID scancode maps + USB mode toggles (`HID+ADB` / `Solo HID` / `USB Stock`)
 - [`device-scripts/`](device-scripts/) — ConfigFS gadget controller ([`setup-hid-gadget.sh`](device-scripts/setup-hid-gadget.sh)), minimal test typer ([`hid-type.sh`](device-scripts/hid-type.sh)), and legacy 64-bit SELinux helper ([`ksu-sepol64.c`](device-scripts/ksu-sepol64.c))
-- [`scripts/`](scripts/) — Portable kernel build, Boot v2 lossless repacker + AVB signer, and one-shot device provisioning script
+- [`scripts/`](scripts/) — Portable kernel build, Boot v2 lossless repacker + AVB signer, one-shot device provisioning ([`deploy-aruba-hid.sh`](scripts/deploy-aruba-hid.sh)), and reversible 3-tier off-grid debloat/hardening profile ([`aruba-offgrid-profile.sh`](scripts/aruba-offgrid-profile.sh))
 - [`docs/`](docs/) — Step-by-step guides:
   - [Build from Source](docs/BUILD-FROM-SOURCE.md)
   - [Flashing & Recovery](docs/FLASH-AND-RECOVERY.md)
   - [Air-Gapped KeePassDX USB Keychain Setup](docs/KEYCHAIN-KEEPASSDX.md)
+  - [Off-Grid Debloat & Hardening Profile](docs/OFFGRID-DEBLOAT.md)
   - [Upstream Findings Report for `moto-e20-aruba-unlock`](docs/UPSTREAM-ARUBA-UNLOCK-REPORT.md)
 
 ---

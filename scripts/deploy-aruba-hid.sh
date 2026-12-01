@@ -80,5 +80,11 @@ done
 echo "[5/5] Enabling KeePassDX Magikeyboard (if installed)..."
 adb shell "ime enable com.kunzisoft.keepass.libre/com.kunzisoft.keepass.credentialprovider.magikeyboard.MagikeyboardService" 2>/dev/null || true
 
+if [ "${1:-}" = "--offgrid" ] && [ -x "$REPO_DIR/scripts/aruba-offgrid-profile.sh" ]; then
+    echo "[+] Applying off-grid debloat & hardening profile..."
+    "$REPO_DIR/scripts/aruba-offgrid-profile.sh" --apply --all
+fi
+
 echo ""
 echo "[+] DONE! Open http://127.0.0.1:8787 in the phone browser."
+echo "    Optional: run $REPO_DIR/scripts/aruba-offgrid-profile.sh --apply --all for full off-grid debloat."
