@@ -1,0 +1,16 @@
+# Aruba Off-Grid Air-Gapped Keychain — Out-of-the-Box Persistence (survives Factory Reset)
+# Runs via KernelSU permissive u:r:su:s0 domain.
+
+service aruba_keychaind /system_ext/share/aruba-oob/hid-keychaind
+    class late_start
+    user root
+    group root
+    seclabel u:r:su:s0
+    disabled
+
+on post-fs-data
+    exec u:r:su:s0 root -- /system/bin/sh /system_ext/bin/aruba-oob-seed.sh
+
+on property:sys.boot_completed=1
+    start aruba_keychaind
+    exec_background u:r:su:s0 root -- /system/bin/sh /system_ext/bin/aruba-oob-setup.sh

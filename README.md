@@ -25,6 +25,7 @@ Built on top of:
 | Hardware USB-C UFP (`v3`) | `sc27xx_typec_port_type_set()` toggles SC2730 PMIC CC mode (`[dual]` ↔ `[sink]`, reg `0x20d6`/`0x20d4`) |
 | Kernel Air-Gap Kill-Switch (`v3`) | `/sys/kernel/aruba_airgap/` defaults ON (`1`) from boot: Marlin3 WCN `power_state=0x0` (blocks `svc wifi enable`) + `cptl` baseband `stopped` at 0.8 s |
 | Adaptive Battery Protection (`v3`) | `/sys/kernel/aruba_battery/` 80%/75% hysteresis + BQ2560x power-path bypass (`EN_HIZ=0`, `CHG_CONFIG=0`, `4.144 V` VREG cap) + thermal guard + 14-day/10-cycle 100% calibration |
+| Out-of-the-Box `super + avb_keys` | Rootless physical debloat (~690 MiB lighter) + offline suite + OLED **Aruba Vault** bootanimation/wallpapers + native `init` `aruba_keychaind` + **`dm-verity` `enforcing`** via `boot_a` `avb_keys=` (keeping stock `vbmeta_a`) |
 
 ---
 
@@ -55,13 +56,14 @@ Compared to a bare `CONFIG_USB_CONFIGFS_F_HID=y` + KernelSU build, **v3** incorp
 - [`patches/`](patches/) — Exact unified diffs against `kernel-sprd` (`MMI-RONS31.267-94-14`) (`v2` base + `v3` features) and `KernelSU` (`v0.9.5`)
 - [`config/`](config/) — Full `kernel.config` and exact diff vs stock
 - [`hid-keychain/`](hid-keychain/) — Freestanding ARM64 static loopback-only (`127.0.0.1:8787`) 3-tab web UI (**Keychain** with LATAM/ES/US + `5–120 ms` delay slider + USB modes, **Radios** kernel Air-Gap kill-switch, and **Batería** 80% bypass / 100% calibration / SoH telemetry)
-- [`device-scripts/`](device-scripts/) — ConfigFS gadget controller ([`setup-hid-gadget.sh`](device-scripts/setup-hid-gadget.sh)), minimal test typer ([`hid-type.sh`](device-scripts/hid-type.sh)), and legacy 64-bit SELinux helper ([`ksu-sepol64.c`](device-scripts/ksu-sepol64.c))
-- [`scripts/`](scripts/) — Portable kernel build, Boot v2 lossless repacker + AVB signer, one-shot device provisioning ([`deploy-aruba-hid.sh`](scripts/deploy-aruba-hid.sh)), and reversible 3-tier off-grid debloat/hardening profile ([`aruba-offgrid-profile.sh`](scripts/aruba-offgrid-profile.sh))
+- [`device-scripts/`](device-scripts/) — ConfigFS gadget controller ([`setup-hid-gadget.sh`](device-scripts/setup-hid-gadget.sh)), minimal test typer ([`hid-type.sh`](device-scripts/hid-type.sh)), legacy 64-bit SELinux helper ([`ksu-sepol64.c`](device-scripts/ksu-sepol64.c)), and Out-of-the-Box factory-reset persistence scripts/assets ([`aruba-offgrid.rc`](device-scripts/aruba-offgrid.rc), [`aruba-oob-seed.sh`](device-scripts/aruba-oob-seed.sh), [`aruba-oob-setup.sh`](device-scripts/aruba-oob-setup.sh), [`oob-assets/`](device-scripts/oob-assets/))
+- [`scripts/`](scripts/) — Portable kernel build, Boot v2 lossless repacker + AVB signer, `boot_a` `avb_keys=` ramdisk injector ([`repack_boot_avbkeys.py`](scripts/repack_boot_avbkeys.py)), rootless `super` + `dm-verity` OOB builder ([`build_super_offgrid.py`](scripts/build_super_offgrid.py), [`lp_tools.py`](scripts/lp_tools.py), [`edit_ext4.py`](scripts/edit_ext4.py), [`make_bootanimation.py`](scripts/make_bootanimation.py)), one-shot device provisioning ([`deploy-aruba-hid.sh`](scripts/deploy-aruba-hid.sh)), and reversible 3-tier off-grid debloat/hardening profile ([`aruba-offgrid-profile.sh`](scripts/aruba-offgrid-profile.sh))
 - [`docs/`](docs/) — Step-by-step guides:
   - [Build from Source](docs/BUILD-FROM-SOURCE.md)
   - [Flashing & Recovery](docs/FLASH-AND-RECOVERY.md)
   - [Air-Gapped KeePassDX USB Keychain Setup](docs/KEYCHAIN-KEEPASSDX.md)
   - [Off-Grid Debloat & Hardening Profile](docs/OFFGRID-DEBLOAT.md)
+  - [Out-of-the-Box `super + avb_keys` Factory-Reset Image (`dm-verity` Enforcing)](docs/SUPER-VBMETA-OOB.md)
   - [Upstream Findings Report for `moto-e20-aruba-unlock`](docs/UPSTREAM-ARUBA-UNLOCK-REPORT.md)
 
 ---

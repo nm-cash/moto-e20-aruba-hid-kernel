@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<subtypes>
+    <imi id="com.android.inputmethod.latin/.LatinIME">
+        <subtype subtypeId="-1993250202" icon="2131165335" label="2131625684" imeSubtypeLocale="es_US" languageTag="" imeSubtypeMode="keyboard" imeSubtypeExtraValue="KeyboardLayoutSet=spanish,AsciiCapable,UntranslatableReplacementStringInSubtypeName=QWERTY,EmojiCapable,isAdditionalSubtype" isAuxiliary="0" isAsciiCapable="0" />
+    </imi>
+</subtypes>

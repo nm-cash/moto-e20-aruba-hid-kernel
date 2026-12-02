@@ -1,0 +1,3 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<wp id="1" width="720" height="1600" cropLeft="0" cropTop="0" cropRight="720" cropBottom="1600" colorsCount="3" colorValue0="-16777216" colorValue1="-13315175" colorValue2="-13058312" colorHints="2" name="aruba-vault" backup="true" />
+<kwp id="2" width="720" height="1600" cropLeft="0" cropTop="0" cropRight="720" cropBottom="1600" colorsCount="1" colorValue0="-16777216" colorHints="2" name="aruba-lock" backup="true" />

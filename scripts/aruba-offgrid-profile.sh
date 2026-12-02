@@ -30,7 +30,6 @@ PROTECTED=(
   com.google.android.ext.services
   com.google.android.ext.shared
   com.google.android.modulemetadata
-  com.ontim.camera2          # Useful for KeePassDX QR / TOTP scanning
   com.google.android.deskclock # Useful for manual clock / TOTP accuracy
 )
 
@@ -40,8 +39,11 @@ TIER1_DEBLOAT=(
   android.autoinstalls.config.motorola.layout
   com.android.chrome
   com.facebook.appmanager
+  com.facebook.lite
   com.facebook.services
   com.facebook.system
+  com.amazon.appmanager
+  com.claroColombia.contenedor
   com.google.android.apps.docs
   com.google.android.apps.maps
   com.google.android.apps.messaging
@@ -128,6 +130,7 @@ TIER3_NO_CARRIER=(
   com.google.android.contacts
   com.google.android.dialer
   com.google.android.ims
+  com.ontim.camera2
   com.ontim.cit
   com.ontim.fmradio
   com.sprd.ImsConnectionManager
@@ -204,6 +207,11 @@ apply_offgrid_settings() {
     "settings put global network_recommendations_enabled 0"
     "settings put global captive_portal_mode 0"
     "settings put secure location_mode 0"
+    "cmd uimode night yes"
+    "settings put secure ui_night_mode 2"
+    "pm enable com.android.documentsui/com.android.documentsui.LauncherActivity"
+    "pm disable com.android.settings/com.android.settings.MotorolaChannelIdReceiver"
+    "pm disable com.android.settings/com.android.settings.MotorolaChannelIdService"
     "settings put secure autofill_service com.kunzisoft.keepass.libre/com.kunzisoft.keepass.credentialprovider.autofill.KeeAutofillService"
   )
   for c in "${cmds[@]}"; do
