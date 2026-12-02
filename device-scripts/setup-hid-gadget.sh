@@ -36,6 +36,22 @@ send_test() {
     echo "[+] Test keystrokes sent."
 }
 
+force_ufp() {
+    # Force USB-C Dual-Role port into Peripheral/Device (UFP/Sink) role for C-to-C connections
+    for p in /sys/class/typec/port*; do
+        [ -d "$p" ] || continue
+        [ -w "$p/port_type" ] && echo "sink" > "$p/port_type" 2>/dev/null || true
+        [ -w "$p/data_role" ] && echo "device" > "$p/data_role" 2>/dev/null || true
+        [ -w "$p/power_role" ] && echo "sink" > "$p/power_role" 2>/dev/null || true
+    done
+    for p in /sys/class/dual_role_usb/*; do
+        [ -d "$p" ] || continue
+        [ -w "$p/data_role" ] && echo "ufp" > "$p/data_role" 2>/dev/null || true
+        [ -w "$p/power_role" ] && echo "sink" > "$p/power_role" 2>/dev/null || true
+    done
+    echo "[+] Requested USB-C Peripheral (UFP/sink) role"
+}
+
 case "$MODE" in
     status)
         show_status
@@ -45,7 +61,14 @@ case "$MODE" in
         send_test
         exit 0
         ;;
+    ufp)
+        force_ufp
+        exit 0
+        ;;
     reset)
+        for p in /sys/class/typec/port*; do
+            [ -w "$p/port_type" ] && echo "dual" > "$p/port_type" 2>/dev/null || true
+        done
         setprop sys.usb.configfs 1
         setprop sys.usb.config none
         sleep 1
@@ -56,7 +79,7 @@ case "$MODE" in
     adb+hid|hid-only)
         ;;
     *)
-        echo "Usage: $0 [adb+hid|hid-only|reset|status|test]"
+        echo "Usage: $0 [adb+hid|hid-only|ufp|reset|status|test]"
         exit 1
         ;;
 esac
@@ -104,6 +127,12 @@ if [ "$MODE" = "hid-only" ]; then
     for f in "$CFG"/f* "$CFG"/hid.*; do
         [ -L "$f" ] && rm -f "$f"
     done
+    # Pure UEFI/BIOS-friendly USB Boot Keyboard descriptors (Interface 0 only, no MS OS desc)
+    echo 0 > "$G/os_desc/use" 2>/dev/null || true
+    echo 0x0200 > "$G/bcdUSB" 2>/dev/null || true
+    echo 0x00 > "$G/bDeviceClass" 2>/dev/null || true
+    echo 0x00 > "$G/bDeviceSubClass" 2>/dev/null || true
+    echo 0x00 > "$G/bDeviceProtocol" 2>/dev/null || true
     echo 0x1d6b > "$G/idVendor" 2>/dev/null || true
     echo 0x0104 > "$G/idProduct" 2>/dev/null || true
     ln -s "$FUNC" "$CFG/f1"
@@ -115,7 +144,8 @@ else
     echo "adb_hid" > "$CFG/strings/0x409/configuration" 2>/dev/null || true
 fi
 
-# 4. Rebind UDC and sync sys.usb.state
+# 4. Rebind UDC, request UFP role if on C-to-C DRP link, and sync sys.usb.state
+force_ufp
 echo "$UDC" > "$G/UDC"
 if [ "$MODE" = "hid-only" ]; then
     setprop sys.usb.state hid

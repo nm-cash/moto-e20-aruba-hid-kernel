@@ -45,7 +45,7 @@ Compared to a bare `CONFIG_USB_CONFIGFS_F_HID=y` + KernelSU build, this v2 kerne
 - [`release/boot.img.xz`](release/boot.img.xz) — Hardware-verified v2 `boot.img` (decompress with `xz -dk`, verify against [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt))
 - [`patches/`](patches/) — Exact unified diffs against `kernel-sprd` (`MMI-RONS31.267-94-14`) and `KernelSU` (`v0.9.5`)
 - [`config/`](config/) — Full `kernel.config` and exact diff vs stock
-- [`hid-keychain/`](hid-keychain/) — Freestanding ARM64 static loopback-only (`127.0.0.1:8787`) web UI with XKB-verified **LATAM**, **ES**, and **US** USB HID scancode maps + USB mode toggles (`HID+ADB` / `Solo HID` / `USB Stock`)
+- [`hid-keychain/`](hid-keychain/) — Freestanding ARM64 static loopback-only (`127.0.0.1:8787`) web UI with XKB-verified **LATAM**, **ES**, and **US** USB HID scancode maps, configurable typing delay (`10/45/80 ms` for OS vs GRUB/UEFI/BIOS), and USB mode toggles (`HID+ADB` / `Solo HID (UEFI)` / `Forzar UFP` / `USB Stock`)
 - [`device-scripts/`](device-scripts/) — ConfigFS gadget controller ([`setup-hid-gadget.sh`](device-scripts/setup-hid-gadget.sh)), minimal test typer ([`hid-type.sh`](device-scripts/hid-type.sh)), and legacy 64-bit SELinux helper ([`ksu-sepol64.c`](device-scripts/ksu-sepol64.c))
 - [`scripts/`](scripts/) — Portable kernel build, Boot v2 lossless repacker + AVB signer, one-shot device provisioning ([`deploy-aruba-hid.sh`](scripts/deploy-aruba-hid.sh)), and reversible 3-tier off-grid debloat/hardening profile ([`aruba-offgrid-profile.sh`](scripts/aruba-offgrid-profile.sh))
 - [`docs/`](docs/) — Step-by-step guides:

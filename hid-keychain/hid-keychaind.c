@@ -167,13 +167,15 @@ struct hid_key {
     u8 dead; /* 1 = follow with Space to materialize dead key */
 };
 
-static int send_hid_key(int fd, u8 mod, u8 code) {
+static int send_hid_key(int fd, u8 mod, u8 code, u64 delay_ms) {
     u8 down[8] = { mod, 0, code, 0, 0, 0, 0, 0 };
     u8 up[8]   = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    if (delay_ms < 5) delay_ms = 5;
+    if (delay_ms > 200) delay_ms = 200;
     if (sys_write(fd, down, 8) != 8) return -1;
-    sys_msleep(8);
+    sys_msleep(delay_ms);
     if (sys_write(fd, up, 8) != 8) return -1;
-    sys_msleep(8);
+    sys_msleep(delay_ms);
     return 0;
 }
 
@@ -294,7 +296,7 @@ static int lookup_key(int layout, u32 cp, struct hid_key *k) {
     return 0;
 }
 
-static int type_utf8(int layout, const u8 *buf, u64 len) {
+static int type_utf8(int layout, u64 delay_ms, const u8 *buf, u64 len) {
     int fd = (int)sys_openat(AT_FDCWD, "/dev/hidg0", O_WRONLY, 0);
     if (fd < 0) return -1;
 
@@ -318,12 +320,12 @@ static int type_utf8(int layout, const u8 *buf, u64 len) {
 
         struct hid_key k;
         if (lookup_key(layout, cp, &k)) {
-            if (send_hid_key(fd, k.mod, k.code) < 0) {
+            if (send_hid_key(fd, k.mod, k.code, delay_ms) < 0) {
                 sys_close(fd);
                 return -2;
             }
             if (k.dead) {
-                if (send_hid_key(fd, MOD_NONE, 0x2c) < 0) {
+                if (send_hid_key(fd, MOD_NONE, 0x2c, delay_ms) < 0) {
                     sys_close(fd);
                     return -2;
                 }
@@ -334,7 +336,7 @@ static int type_utf8(int layout, const u8 *buf, u64 len) {
     return 0;
 }
 
-static int send_special(const char *key, u64 len) {
+static int send_special(const char *key, u64 len, u64 delay_ms) {
     u8 mod = 0, code = 0;
     if (len == 3 && ci_eq_n(key, "tab", 3))       { code = 0x2b; }
     else if (len == 5 && ci_eq_n(key, "enter", 5)){ code = 0x28; }
@@ -346,7 +348,7 @@ static int send_special(const char *key, u64 len) {
 
     int fd = (int)sys_openat(AT_FDCWD, "/dev/hidg0", O_WRONLY, 0);
     if (fd < 0) return -1;
-    int r = send_hid_key(fd, mod, code);
+    int r = send_hid_key(fd, mod, code, delay_ms);
     sys_close(fd);
     return r;
 }
@@ -394,11 +396,18 @@ static const char INDEX_HTML[] =
 "<select id='layout'>"
 "<option value='latam'>Espa&ntilde;ol Latinoam&eacute;rica (LATAM)</option>"
 "<option value='es'>Espa&ntilde;ol Espa&ntilde;a (ES)</option>"
-"<option value='us'>Ingl&eacute;s Estados Unidos (US)</option>"
+"<option value='us'>Ingl&eacute;s Estados Unidos (US / GRUB / BIOS)</option>"
+"</select>"
+"<label for='delay' style='margin-top:8px'>Velocidad de tipeo (usar GRUB/BIOS para LUKS o UEFI)</label>"
+"<select id='delay'>"
+"<option value='10'>Normal / SO (10 ms)</option>"
+"<option value='45'>GRUB / UEFI / BIOS (45 ms)</option>"
+"<option value='80'>Ultra-lento / BIOS estricta (80 ms)</option>"
 "</select>"
 "<div class='row'>"
-"<button class='sec' onclick=\"gadget('adb+hid')\">Activar HID+ADB</button>"
-"<button class='warn' onclick=\"gadget('hid-only')\">Solo HID</button>"
+"<button class='sec' onclick=\"gadget('adb+hid')\">HID+ADB</button>"
+"<button class='warn' onclick=\"gadget('hid-only')\">Solo HID (UEFI)</button>"
+"<button class='sec' onclick=\"gadget('ufp')\">Forzar UFP</button>"
 "<button class='sec' onclick=\"gadget('reset')\">USB Stock</button>"
 "</div>"
 "<div id='msg'></div>"
@@ -440,15 +449,17 @@ static const char INDEX_HTML[] =
 "</div>"
 
 "<script>"
-"const ls=document.getElementById('layout'),msg=document.getElementById('msg'),st=document.getElementById('st');"
+"const ls=document.getElementById('layout'),dl=document.getElementById('delay'),msg=document.getElementById('msg'),st=document.getElementById('st');"
 "const saved=localStorage.getItem('hid_layout'); if(saved) ls.value=saved;"
+"const savedD=localStorage.getItem('hid_delay'); if(savedD) dl.value=savedD;"
 "ls.onchange=()=>localStorage.setItem('hid_layout',ls.value);"
+"dl.onchange=()=>localStorage.setItem('hid_delay',dl.value);"
 "async function check(){try{const r=await fetch('/api/status');const j=await r.json();"
 "st.textContent=j.hidg0?'/dev/hidg0 OK':'/dev/hidg0 OFF';st.className='badge '+(j.hidg0?'ok':'err');}catch(e){}}"
 "function togglePw(){const p=document.getElementById('pass');p.type=p.type==='password'?'text':'password';}"
-"async function postText(txt){const r=await fetch('/api/type',{method:'POST',headers:{'X-Layout':ls.value,'Content-Type':'text/plain;charset=utf-8'},body:txt});"
-"if(!r.ok){msg.textContent='Error: /dev/hidg0 no disponible (pulsa Activar HID)';return false;}msg.textContent='Enviado ('+ls.value.toUpperCase()+')';return true;}"
-"async function key(k){const r=await fetch('/api/key',{method:'POST',headers:{'X-Key':k}});msg.textContent=r.ok?'Tecla: '+k:'Error /dev/hidg0';}"
+"async function postText(txt){const r=await fetch('/api/type',{method:'POST',headers:{'X-Layout':ls.value,'X-Delay':dl.value,'Content-Type':'text/plain;charset=utf-8'},body:txt});"
+"if(!r.ok){msg.textContent='Error: /dev/hidg0 no disponible (pulsa Solo HID o HID+ADB)';return false;}msg.textContent='Enviado ('+ls.value.toUpperCase()+', '+dl.value+'ms)';return true;}"
+"async function key(k){const r=await fetch('/api/key',{method:'POST',headers:{'X-Key':k,'X-Delay':dl.value}});msg.textContent=r.ok?'Tecla: '+k:'Error /dev/hidg0';}"
 "async function sendField(id,extra){const el=document.getElementById(id);if(!el.value){msg.textContent='Campo vacio';return;}"
 "let t=el.value;if(extra)t+=(id==='user'?'\\t':'\\n');if(await postText(t)){if(id==='pass'&&document.getElementById('clr').checked)el.value='';}}"
 "async function sendBoth(){const u=document.getElementById('user'),p=document.getElementById('pass');"
@@ -528,15 +539,17 @@ static void handle_client(int cfd) {
             send_resp(cfd, "200 OK", "application/json", no, slen(no));
         }
     } else if (startswith(req, "POST /api/type ")) {
-        u64 llen = 0;
+        u64 llen = 0, dlen = 0;
         const char *lh = find_header(req, hdr_end, "X-Layout", &llen);
+        const char *dh = find_header(req, hdr_end, "X-Delay", &dlen);
         int layout = LAYOUT_LATAM;
         if (lh && llen == 2 && ci_eq_n(lh, "es", 2)) layout = LAYOUT_ES;
         else if (lh && llen == 2 && ci_eq_n(lh, "us", 2)) layout = LAYOUT_US;
+        u64 delay_ms = (dh && dlen > 0) ? parse_uint(dh, dlen) : 10;
 
         u64 body_len = (total > hdr_end) ? (total - hdr_end) : 0;
         if (clen > 0 && body_len > clen) body_len = clen;
-        int rc = type_utf8(layout, req_buf + hdr_end, body_len);
+        int rc = type_utf8(layout, delay_ms, req_buf + hdr_end, body_len);
         if (rc == 0) {
             const char *ok = "{\"ok\":true}";
             send_resp(cfd, "200 OK", "application/json", ok, slen(ok));
@@ -545,9 +558,11 @@ static void handle_client(int cfd) {
             send_resp(cfd, "500 Error", "application/json", err, slen(err));
         }
     } else if (startswith(req, "POST /api/key ")) {
-        u64 klen = 0;
+        u64 klen = 0, dlen = 0;
         const char *kh = find_header(req, hdr_end, "X-Key", &klen);
-        if (kh && send_special(kh, klen) == 0) {
+        const char *dh = find_header(req, hdr_end, "X-Delay", &dlen);
+        u64 delay_ms = (dh && dlen > 0) ? parse_uint(dh, dlen) : 10;
+        if (kh && send_special(kh, klen, delay_ms) == 0) {
             const char *ok = "{\"ok\":true}";
             send_resp(cfd, "200 OK", "application/json", ok, slen(ok));
         } else {
@@ -558,6 +573,7 @@ static void handle_client(int cfd) {
         u64 mlen = 0;
         const char *mh = find_header(req, hdr_end, "X-Mode", &mlen);
         if (mh && mlen == 8 && ci_eq_n(mh, "hid-only", 8)) run_gadget_mode("hid-only");
+        else if (mh && mlen == 3 && ci_eq_n(mh, "ufp", 3)) run_gadget_mode("ufp");
         else if (mh && mlen == 5 && ci_eq_n(mh, "reset", 5)) run_gadget_mode("reset");
         else run_gadget_mode("adb+hid");
         const char *ok = "{\"ok\":true}";
