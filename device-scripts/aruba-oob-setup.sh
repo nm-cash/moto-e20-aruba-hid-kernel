@@ -44,7 +44,7 @@ echo 0 > /sys/devices/platform/sprd-sensorhub/iio:device0/scan_elements/in_accel
 echo 0 > /sys/devices/platform/sprd-sensorhub/iio:device0/scan_elements/in_accel_z_en 2>/dev/null || true
 echo 0 > /sys/bus/iio/devices/iio:device0/buffer/enable 2>/dev/null || true
 
-# 6. Pre-configure AOSP Keyboard (English + Spanish with ñ, Globe switch to Magikeyboard, Dark theme)
+# 6. Pre-configure AOSP Keyboard (native English US + Spanish Latin America with ñ, Globe switch to Magikeyboard, Dark theme)
 L_UID=$(pm list packages -U com.android.inputmethod.latin 2>/dev/null | sed -n 's/.*uid:\([0-9]*\).*/\1/p')
 if [ -n "$L_UID" ]; then
     L_PREF_DIR="/data/user_de/0/com.android.inputmethod.latin/shared_prefs"
@@ -52,7 +52,6 @@ if [ -n "$L_UID" ]; then
     cat > "$L_PREF_DIR/com.android.inputmethod.latin_preferences.xml" <<'XML'
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <map>
-    <string name="custom_input_styles">es_US:spanish</string>
     <boolean name="pref_show_language_switch_key" value="true" />
     <boolean name="pref_include_other_imes_in_language_switch_list" value="true" />
     <boolean name="pref_suppress_language_switch_key" value="false" />
@@ -66,11 +65,8 @@ XML
 fi
 
 pm enable com.android.inputmethod.latin 2>/dev/null || true
-am force-stop com.android.inputmethod.latin 2>/dev/null || true
-# Trigger LatinIME SystemBroadcastReceiver to register custom es_US:spanish subtype with IMMS
-am broadcast -a android.intent.action.MY_PACKAGE_REPLACED -n com.android.inputmethod.latin/.SystemBroadcastReceiver 2>/dev/null || true
-sleep 2
-settings put secure enabled_input_methods "com.android.inputmethod.latin/.LatinIME;-921088104;-1993250202:com.kunzisoft.keepass.libre/com.kunzisoft.keepass.credentialprovider.magikeyboard.MagikeyboardService"
+# Native AOSP subtypes: en_US (-921088104) + es_419 (-1572971239) + KeePassDX Magikeyboard
+settings put secure enabled_input_methods "com.android.inputmethod.latin/.LatinIME;-921088104;-1572971239:com.kunzisoft.keepass.libre/com.kunzisoft.keepass.credentialprovider.magikeyboard.MagikeyboardService"
 settings put secure default_input_method "com.android.inputmethod.latin/.LatinIME"
 settings put secure autofill_service "com.kunzisoft.keepass.libre/com.kunzisoft.keepass.credentialprovider.autofill.KeeAutofillService"
 

@@ -173,7 +173,7 @@ def debloat_image(img_path: str, dirs: list[str], label: str):
     print(f"[+] {label}: physically removed {removed} directories.")
 
 
-def preinstall_product(img_path: str, work_dir: str, apks: list[tuple[str, str]], bootanim_zip: str):
+def preinstall_product(img_path: str, work_dir: str, apks: list[tuple[str, str]], bootanim_zip: str, latinime_apk: str = ""):
     print("\n=== [PREINSTALL + BOOTANIM] product_a.ext4 ===")
     stage = os.path.join(work_dir, "stage-product-libs")
     if os.path.exists(stage):
@@ -204,6 +204,13 @@ def preinstall_product(img_path: str, work_dir: str, apks: list[tuple[str, str]]
         files.append((bootanim_zip, "/media/bootanimation.zip", 0o644, SELINUX_SYS))
         files.append((bootanim_zip, "/media/bootanimation_lnv.zip", 0o644, SELINUX_SYS))
         print(f"  + /media/bootanimation.zip ({os.path.getsize(bootanim_zip)/1024:.1f} KiB)")
+
+    if latinime_apk and os.path.isfile(latinime_apk):
+        oat_cmds = edit_ext4.collect_rm_cmds(img_path, "/app/LatinIMENoOverride/oat")
+        if oat_cmds:
+            edit_ext4.run_debugfs_file(img_path, oat_cmds)
+        files.append((latinime_apk, "/app/LatinIMENoOverride/LatinIMENoOverride.apk", 0o644, SELINUX_SYS))
+        print(f"  + /app/LatinIMENoOverride/LatinIMENoOverride.apk (AOSP ES/EN)")
 
     edit_ext4.apply_additions(img_path, mkdirs, files)
 
@@ -301,6 +308,7 @@ def main():
     ap.add_argument("--ksud", required=True, help="Path to ARMv7 ksud binary")
     ap.add_argument("--keychaind", required=True, help="Path to static ARM64 hid-keychaind binary")
     ap.add_argument("--bootanim", default="", help="Optional 720x1600 bootanimation.zip")
+    ap.add_argument("--latinime-apk", default="", help="Optional patched AOSP LatinIMENoOverride.apk with ES/EN method.xml")
     ap.add_argument("--apk", action="append", default=[], metavar="NAME=PATH",
                     help="Repeatable preinstall app (e.g. --apk KeePassDX=KeePassDX.apk)")
     args = ap.parse_args()
@@ -321,7 +329,7 @@ def main():
     debloat_image(os.path.join(args.work_dir, "product_a.ext4"), DEBLOAT_DIRS["product"], "product_a")
 
     apks = [tuple(kv.split("=", 1)) for kv in args.apk]
-    preinstall_product(os.path.join(args.work_dir, "product_a.ext4"), args.work_dir, apks, args.bootanim)
+    preinstall_product(os.path.join(args.work_dir, "product_a.ext4"), args.work_dir, apks, args.bootanim, args.latinime_apk)
     install_oob_system_ext(os.path.join(args.work_dir, "system_ext_a.ext4"), args.ksud, args.keychaind, args.work_dir)
 
     for part in ("system", "system_ext", "product"):

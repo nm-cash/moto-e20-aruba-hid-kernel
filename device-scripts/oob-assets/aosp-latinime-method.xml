@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<input-method android:isDefault="@bool/im_is_default" android:settingsActivity="com.android.inputmethod.latin.settings.SettingsActivity" android:supportsSwitchingToNextInputMethod="true"
+  xmlns:android="http://schemas.android.com/apk/res/android">
+    <subtype android:label="@string/subtype_en_US" android:icon="@drawable/ic_ime_switcher_dark" android:imeSubtypeLocale="en_US" android:imeSubtypeMode="keyboard" android:imeSubtypeExtraValue="AsciiCapable,SupportTouchPositionCorrection,EmojiCapable" android:subtypeId="0xC9194F98" android:isAsciiCapable="true" />
+    <subtype android:label="@string/subtype_generic" android:icon="@drawable/ic_ime_switcher_dark" android:imeSubtypeLocale="es_419" android:imeSubtypeMode="keyboard" android:imeSubtypeExtraValue="KeyboardLayoutSet=spanish,AsciiCapable,EmojiCapable" android:subtypeId="0xA23E5D19" android:isAsciiCapable="true" />
+    <subtype android:label="@string/subtype_generic" android:icon="@drawable/ic_ime_switcher_dark" android:imeSubtypeLocale="es" android:imeSubtypeMode="keyboard" android:imeSubtypeExtraValue="KeyboardLayoutSet=spanish,AsciiCapable,SupportTouchPositionCorrection,EmojiCapable" android:subtypeId="0x30A6E00E" android:isAsciiCapable="true" />
+    <subtype android:label="@string/subtype_es_US" android:icon="@drawable/ic_ime_switcher_dark" android:imeSubtypeLocale="es_US" android:imeSubtypeMode="keyboard" android:imeSubtypeExtraValue="KeyboardLayoutSet=spanish,AsciiCapable,EmojiCapable" android:subtypeId="0x84D2EFC6" android:isAsciiCapable="true" />
+    <subtype android:label="@string/subtype_no_language_qwerty" android:icon="@drawable/ic_ime_switcher_dark" android:imeSubtypeLocale="zz" android:imeSubtypeMode="keyboard" android:imeSubtypeExtraValue="KeyboardLayoutSet=qwerty,AsciiCapable,EnabledWhenDefaultIsNotAsciiCapable,EmojiCapable" android:subtypeId="0xA239EBAD" android:isAsciiCapable="true" />
+</input-method>
