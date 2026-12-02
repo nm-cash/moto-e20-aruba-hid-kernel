@@ -1,0 +1,895 @@
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index 141b337f7..56840ff79 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -76,6 +76,7 @@ lkdtm-$(CONFIG_LKDTM)		+= lkdtm_rodata_objcopy.o
+ lkdtm-$(CONFIG_LKDTM)		+= lkdtm_usercopy.o
+ obj-y 				+= sprd_audio/
+ obj-y				+= sprd_map/
++obj-y				+= aruba_airgap.o
+ 
+ KCOV_INSTRUMENT_lkdtm_rodata.o	:= n
+ CFLAGS_lkdtm_rodata.o		+= $(DISABLE_LTO)
+diff --git a/drivers/misc/sprdwcn/platform/wcn_boot.c b/drivers/misc/sprdwcn/platform/wcn_boot.c
+index 039aec468..c8c1c8dbb 100644
+--- a/drivers/misc/sprdwcn/platform/wcn_boot.c
++++ b/drivers/misc/sprdwcn/platform/wcn_boot.c
+@@ -39,6 +39,7 @@
+ #include "pcie_boot.h"
+ #include "rdc_debug.h"
+ #include "wcn_boot.h"
++#include "../../aruba_airgap.h"
+ #include "wcn_dump.h"
+ #include "wcn_glb.h"
+ #include "wcn_log.h"
+@@ -2187,6 +2188,12 @@ static int marlin_set_power(enum wcn_sub_sys subsys, int val)
+ {
+ 	unsigned long timeleft;
+ 
++	if (val && aruba_airgap_wcn_is_blocked()) {
++		pr_info("aruba_airgap: blocked WCN power-on [%s]\n",
++			strno(subsys));
++		return -EPERM;
++	}
++
+ 	mutex_lock(&marlin_dev->power_lock);
+ 
+ 	if (marlin_dev->wait_ge2) {
+@@ -2663,11 +2670,39 @@ static void marlin_power_wq(struct work_struct *work)
+ {
+ 	pr_info("%s start\n", __func__);
+ 
++	if (aruba_airgap_wcn_is_blocked()) {
++		pr_info("aruba_airgap: skipping WCN_AUTO boot power-on\n");
++		return;
++	}
++
+ 	/* WCN_AUTO is for auto backup gnss cali data */
+ 	marlin_set_power(WCN_AUTO, true);
+ 
+ }
+ 
++static int aruba_wcn_force_off(void)
++{
++	if (!marlin_dev)
++		return 0;
++
++	marlin_dev->keep_power_on = false;
++	if (marlin_dev->power_state) {
++		flag_reset = 1;
++		marlin_set_power(WCN_AUTO, false);
++	}
++	return 0;
++}
++
++static int aruba_wcn_get_power_state(void)
++{
++	return marlin_dev ? (int)marlin_dev->power_state : 0;
++}
++
++static const struct aruba_wcn_ops aruba_wcn_airgap_ops = {
++	.force_off = aruba_wcn_force_off,
++	.get_power_state = aruba_wcn_get_power_state,
++};
++
+ static int marlin_probe(struct platform_device *pdev)
+ {
+ 	int err;
+@@ -2766,6 +2801,8 @@ static int marlin_probe(struct platform_device *pdev)
+ 	schedule_delayed_work(&marlin_dev->power_wq,
+ 			      msecs_to_jiffies(3500));
+ 
++	aruba_airgap_register_wcn_ops(&aruba_wcn_airgap_ops);
++
+ 	pr_info("%s driver match successful!\n", __func__);
+ 
+ 	return 0;
+diff --git a/drivers/power/supply/bq2560x-charger.c b/drivers/power/supply/bq2560x-charger.c
+index 99a5081d4..eeeaa962c 100644
+--- a/drivers/power/supply/bq2560x-charger.c
++++ b/drivers/power/supply/bq2560x-charger.c
+@@ -590,13 +590,11 @@ static void bq2560x_charger_stop_charge(struct bq2560x_charger_info *info)
+ 		if (ret)
+ 			dev_err(info->dev, "disable bq2560x charge failed\n");
+ 
+-		if (info->is_wireless_charge) {
+-			ret = bq2560x_update_bits(info, BQ2560X_REG_1,
+-						BQ2560X_REG_CHG_MASK,
+-						0x0);
+-			if (ret)
+-				dev_err(info->dev, "disable bq2560x charge en failed\n");
+-		}
++		/* Also clear CHG_CONFIG bit (keep EN_HIZ=0 for VBUS->SYS power-path bypass) */
++		ret = bq2560x_update_bits(info, BQ2560X_REG_1,
++					  BQ2560X_REG_CHG_MASK, 0x0);
++		if (ret)
++			dev_err(info->dev, "disable bq2560x charge en failed\n");
+ 	} else if (info->role == BQ2560X_ROLE_SLAVE) {
+ //		ret = bq2560x_update_bits(info, BQ2560X_REG_0,
+ //					  BQ2560X_REG_EN_HIZ_MASK,
+diff --git a/drivers/power/supply/charger-manager.c b/drivers/power/supply/charger-manager.c
+index c1d16417d..032ff8716 100755
+--- a/drivers/power/supply/charger-manager.c
++++ b/drivers/power/supply/charger-manager.c
+@@ -116,6 +116,46 @@ ONTIM_DEBUG_DECLARE_AND_INIT(battery,battery,8);
+ 
+ static int ontim_charge_onoff_control = 1;/*1=enable charge  0 or other=disable charge*/
+ 
++/*
++ * Aruba Adaptive Battery Protection (Android 15/16/17-style):
++ * 80% limit + 75% resume hysteresis + BQ2560x power-path bypass +
++ * 4.15V max cell voltage + dynamic thermal throttle/pause +
++ * 100% calibration mode with 15-min top-off absorption.
++ */
++struct aruba_batt_policy {
++	bool enabled;
++	int limit_soc;		/* 50..100, default 80 */
++	int resume_soc;		/* 40..95, default 75 (< limit_soc) */
++	int max_voltage_uv;	/* 3900000..4400000, default 4150000 */
++	int temp_throttle_dc;	/* tenths of degC, default 380 (38.0C) */
++	int temp_cutoff_dc;	/* tenths of degC, default 420 (42.0C) */
++	bool calibrate_once;
++	bool bypass_latched;
++	bool thermal_paused;
++	bool thermal_throttled;
++	bool policy_dirty;
++	unsigned long cal_absorb_start;
++	const char *state;
++};
++
++static DEFINE_MUTEX(aruba_batt_lock);
++static struct aruba_batt_policy aruba_batt = {
++	.enabled = true,
++	.limit_soc = 80,
++	.resume_soc = 75,
++	.max_voltage_uv = 4150000,
++	.temp_throttle_dc = 380,
++	.temp_cutoff_dc = 420,
++	.calibrate_once = false,
++	.bypass_latched = false,
++	.thermal_paused = false,
++	.thermal_throttled = false,
++	.policy_dirty = true,
++	.cal_absorb_start = 0,
++	.state = "init",
++};
++static struct kobject *aruba_batt_kobj;
++
+ static const char * const jeita_type_names[] = {
+ 	[CM_JEITA_UNKNOWN] = "cm-unknown-jeita-temp-table",
+ 	[CM_JEITA_SDP] = "cm-sdp-jeita-temp-table",
+@@ -3484,6 +3524,10 @@ static int try_charger_enable(struct charger_manager *cm, bool enable)
+ 		enable = false;
+ 		}
+ 
++	if (aruba_batt.enabled &&
++	    (aruba_batt.bypass_latched || aruba_batt.thermal_paused))
++		enable = false;
++
+ 
+ 	try_fast_charger_enable(cm, enable);
+ 
+@@ -3911,6 +3955,19 @@ static bool cm_manager_adjust_current(struct charger_manager *cm,
+ 		dev_info(cm->dev,"smt set term_volt:%d\n",term_volt);
+ 	}
+ 
++	if (aruba_batt.enabled) {
++		if (!aruba_batt.calibrate_once &&
++		    aruba_batt.limit_soc <= 80 &&
++		    term_volt > aruba_batt.max_voltage_uv)
++			term_volt = aruba_batt.max_voltage_uv;
++
++		if (aruba_batt.calibrate_once && target_cur > 800000)
++			target_cur = 800000;
++
++		if (aruba_batt.thermal_throttled && target_cur > 500000)
++			target_cur = 500000;
++	}
++
+ 	dev_info(cm->dev, "target terminate voltage = %d, target current = %d\n",
+ 		 term_volt, target_cur);
+ 
+@@ -4031,7 +4088,8 @@ static int cm_manager_jeita_current_monitor(struct charger_manager *cm)
+ 	 * We should give a initial jeita status with adjusting the charging
+ 	 * current when pluging in the cabel.
+ 	 */
+-	if (last_jeita_status == -1) {
++	if (last_jeita_status == -1 || aruba_batt.policy_dirty) {
++		aruba_batt.policy_dirty = false;
+ 		is_normal = cm_manager_adjust_current(cm, cur_jeita_status);
+ 		last_jeita_status = cur_jeita_status;
+ 		goto out;
+@@ -4082,8 +4140,16 @@ static int cm_get_target_status(struct charger_manager *cm)
+ 	if (ret)
+ 		dev_warn(cm->dev, "Errors orrurs when adjusting charging current\n");
+ 
+-	if (!is_ext_pwr_online(cm))
++	if (!is_ext_pwr_online(cm)) {
++		mutex_lock(&aruba_batt_lock);
++		aruba_batt.bypass_latched = false;
++		aruba_batt.thermal_paused = false;
++		aruba_batt.thermal_throttled = false;
++		aruba_batt.cal_absorb_start = 0;
++		aruba_batt.state = aruba_batt.enabled ? "discharging" : "disabled";
++		mutex_unlock(&aruba_batt_lock);
+ 		return POWER_SUPPLY_STATUS_DISCHARGING;
++	}
+ 
+ 	if (cm_check_thermal_status(cm))
+ 		return POWER_SUPPLY_STATUS_NOT_CHARGING;
+@@ -4111,6 +4177,92 @@ static int cm_get_target_status(struct charger_manager *cm)
+ 		return POWER_SUPPLY_STATUS_NOT_CHARGING;
+ 	}
+ 
++	/* Aruba adaptive battery protection state machine */
++	mutex_lock(&aruba_batt_lock);
++	if (!aruba_batt.enabled) {
++		aruba_batt.bypass_latched = false;
++		aruba_batt.thermal_paused = false;
++		aruba_batt.thermal_throttled = false;
++		aruba_batt.cal_absorb_start = 0;
++		aruba_batt.state = "disabled";
++		mutex_unlock(&aruba_batt_lock);
++	} else {
++		int cap_raw = cm->desc->cap;
++		int soc, temp = cm->desc->temperature;
++		bool block_charge = false;
++		bool new_throttle;
++
++		if (cap_raw <= 0)
++			get_batt_cap(cm, &cap_raw);
++		soc = DIV_ROUND_CLOSEST(cap_raw, 10);
++		if (soc < 0)
++			soc = 0;
++		if (soc > 100)
++			soc = 100;
++
++		/* Dynamic thermal guard */
++		if (temp >= aruba_batt.temp_cutoff_dc || temp < 50)
++			aruba_batt.thermal_paused = true;
++		else if (aruba_batt.thermal_paused &&
++			 temp <= (aruba_batt.temp_cutoff_dc - 30) &&
++			 temp >= 80)
++			aruba_batt.thermal_paused = false;
++
++		new_throttle = (!aruba_batt.thermal_paused &&
++				temp >= aruba_batt.temp_throttle_dc);
++		if (new_throttle != aruba_batt.thermal_throttled) {
++			aruba_batt.thermal_throttled = new_throttle;
++			aruba_batt.policy_dirty = true;
++		}
++
++		if (aruba_batt.thermal_paused) {
++			aruba_batt.state = "thermal_pause";
++			block_charge = true;
++		} else if (aruba_batt.calibrate_once) {
++			aruba_batt.bypass_latched = false;
++			if (soc >= 100 || is_full_charged(cm)) {
++				if (!aruba_batt.cal_absorb_start)
++					aruba_batt.cal_absorb_start = jiffies;
++				if (time_after_eq(jiffies,
++						  aruba_batt.cal_absorb_start +
++						  15UL * 60UL * HZ)) {
++					aruba_batt.calibrate_once = false;
++					aruba_batt.cal_absorb_start = 0;
++					aruba_batt.bypass_latched = true;
++					aruba_batt.policy_dirty = true;
++					aruba_batt.state = "bypass_limit";
++					block_charge = true;
++					dev_info(cm->dev,
++						 "aruba_battery: 100%% calibration absorption complete, returning to %d%% limit\n",
++						 aruba_batt.limit_soc);
++				} else {
++					aruba_batt.state = "calibrating_absorb";
++				}
++			} else {
++				aruba_batt.cal_absorb_start = 0;
++				aruba_batt.state = "calibrating";
++			}
++		} else {
++			aruba_batt.cal_absorb_start = 0;
++			if (soc >= aruba_batt.limit_soc)
++				aruba_batt.bypass_latched = true;
++			else if (soc <= aruba_batt.resume_soc)
++				aruba_batt.bypass_latched = false;
++
++			if (aruba_batt.bypass_latched) {
++				aruba_batt.state = "bypass_limit";
++				block_charge = true;
++			} else {
++				aruba_batt.state = aruba_batt.thermal_throttled ?
++					"thermal_throttle" : "charging";
++			}
++		}
++		mutex_unlock(&aruba_batt_lock);
++
++		if (block_charge)
++			return POWER_SUPPLY_STATUS_NOT_CHARGING;
++	}
++
+ //	if (is_full_charged(cm))
+ //		return POWER_SUPPLY_STATUS_FULL;
+ 	/* Charging is allowed. */
+@@ -7163,10 +7315,175 @@ static struct platform_driver charger_manager_driver = {
+ 	.id_table = charger_manager_id,
+ };
+ 
++static void aruba_batt_poke_monitor(void)
++{
++	aruba_batt.policy_dirty = true;
++	if (cm_wq)
++		mod_delayed_work(cm_wq, &cm_monitor_work, msecs_to_jiffies(100));
++}
++
++static ssize_t ab_enabled_show(struct kobject *k, struct kobj_attribute *a, char *b)
++{
++	return scnprintf(b, PAGE_SIZE, "%d\n", aruba_batt.enabled ? 1 : 0);
++}
++
++static ssize_t ab_enabled_store(struct kobject *k, struct kobj_attribute *a,
++				const char *b, size_t c)
++{
++	unsigned long v;
++
++	if (kstrtoul(b, 0, &v))
++		return -EINVAL;
++	mutex_lock(&aruba_batt_lock);
++	aruba_batt.enabled = (v != 0);
++	if (!aruba_batt.enabled) {
++		aruba_batt.bypass_latched = false;
++		aruba_batt.thermal_paused = false;
++		aruba_batt.thermal_throttled = false;
++		aruba_batt.calibrate_once = false;
++		aruba_batt.cal_absorb_start = 0;
++		aruba_batt.state = "disabled";
++	}
++	mutex_unlock(&aruba_batt_lock);
++	aruba_batt_poke_monitor();
++	return c;
++}
++
++static ssize_t ab_limit_soc_show(struct kobject *k, struct kobj_attribute *a, char *b)
++{
++	return scnprintf(b, PAGE_SIZE, "%d\n", aruba_batt.limit_soc);
++}
++
++static ssize_t ab_limit_soc_store(struct kobject *k, struct kobj_attribute *a,
++				  const char *b, size_t c)
++{
++	int v;
++
++	if (kstrtoint(b, 0, &v) || v < 50 || v > 100)
++		return -EINVAL;
++	mutex_lock(&aruba_batt_lock);
++	aruba_batt.limit_soc = v;
++	if (aruba_batt.resume_soc >= v)
++		aruba_batt.resume_soc = max(40, v - 5);
++	mutex_unlock(&aruba_batt_lock);
++	aruba_batt_poke_monitor();
++	return c;
++}
++
++static ssize_t ab_resume_soc_show(struct kobject *k, struct kobj_attribute *a, char *b)
++{
++	return scnprintf(b, PAGE_SIZE, "%d\n", aruba_batt.resume_soc);
++}
++
++static ssize_t ab_resume_soc_store(struct kobject *k, struct kobj_attribute *a,
++				   const char *b, size_t c)
++{
++	int v;
++
++	if (kstrtoint(b, 0, &v) || v < 40 || v > 95)
++		return -EINVAL;
++	mutex_lock(&aruba_batt_lock);
++	if (v >= aruba_batt.limit_soc) {
++		mutex_unlock(&aruba_batt_lock);
++		return -EINVAL;
++	}
++	aruba_batt.resume_soc = v;
++	mutex_unlock(&aruba_batt_lock);
++	aruba_batt_poke_monitor();
++	return c;
++}
++
++static ssize_t ab_max_voltage_show(struct kobject *k, struct kobj_attribute *a, char *b)
++{
++	return scnprintf(b, PAGE_SIZE, "%d\n", aruba_batt.max_voltage_uv);
++}
++
++static ssize_t ab_max_voltage_store(struct kobject *k, struct kobj_attribute *a,
++				    const char *b, size_t c)
++{
++	int v;
++
++	if (kstrtoint(b, 0, &v) || v < 3900000 || v > 4400000)
++		return -EINVAL;
++	mutex_lock(&aruba_batt_lock);
++	aruba_batt.max_voltage_uv = v;
++	mutex_unlock(&aruba_batt_lock);
++	aruba_batt_poke_monitor();
++	return c;
++}
++
++static ssize_t ab_calibrate_show(struct kobject *k, struct kobj_attribute *a, char *b)
++{
++	return scnprintf(b, PAGE_SIZE, "%d\n", aruba_batt.calibrate_once ? 1 : 0);
++}
++
++static ssize_t ab_calibrate_store(struct kobject *k, struct kobj_attribute *a,
++				  const char *b, size_t c)
++{
++	unsigned long v;
++
++	if (kstrtoul(b, 0, &v))
++		return -EINVAL;
++	mutex_lock(&aruba_batt_lock);
++	aruba_batt.calibrate_once = (v != 0);
++	aruba_batt.cal_absorb_start = 0;
++	if (aruba_batt.calibrate_once)
++		aruba_batt.bypass_latched = false;
++	mutex_unlock(&aruba_batt_lock);
++	aruba_batt_poke_monitor();
++	return c;
++}
++
++static ssize_t ab_state_show(struct kobject *k, struct kobj_attribute *a, char *b)
++{
++	return scnprintf(b, PAGE_SIZE, "%s\n", aruba_batt.state);
++}
++
++static struct kobj_attribute attr_ab_enabled =
++	__ATTR(enabled, 0644, ab_enabled_show, ab_enabled_store);
++static struct kobj_attribute attr_ab_limit_soc =
++	__ATTR(limit_soc, 0644, ab_limit_soc_show, ab_limit_soc_store);
++static struct kobj_attribute attr_ab_resume_soc =
++	__ATTR(resume_soc, 0644, ab_resume_soc_show, ab_resume_soc_store);
++static struct kobj_attribute attr_ab_max_voltage =
++	__ATTR(max_voltage_uv, 0644, ab_max_voltage_show, ab_max_voltage_store);
++static struct kobj_attribute attr_ab_calibrate =
++	__ATTR(calibrate_once, 0644, ab_calibrate_show, ab_calibrate_store);
++static struct kobj_attribute attr_ab_state =
++	__ATTR(state, 0444, ab_state_show, NULL);
++
++static struct attribute *aruba_batt_attrs[] = {
++	&attr_ab_enabled.attr,
++	&attr_ab_limit_soc.attr,
++	&attr_ab_resume_soc.attr,
++	&attr_ab_max_voltage.attr,
++	&attr_ab_calibrate.attr,
++	&attr_ab_state.attr,
++	NULL,
++};
++
++static const struct attribute_group aruba_batt_attr_group = {
++	.attrs = aruba_batt_attrs,
++};
++
++static void aruba_batt_sysfs_init(void)
++{
++	aruba_batt_kobj = kobject_create_and_add("aruba_battery", kernel_kobj);
++	if (aruba_batt_kobj) {
++		if (sysfs_create_group(aruba_batt_kobj, &aruba_batt_attr_group))
++			pr_err("aruba_battery: failed to create sysfs group\n");
++		else
++			pr_info("aruba_battery: initialized (limit=%d%% resume=%d%% max_v=%d)\n",
++				aruba_batt.limit_soc, aruba_batt.resume_soc,
++				aruba_batt.max_voltage_uv);
++	}
++}
++
+ static int __init charger_manager_init(void)
+ {
+ 	cm_wq = create_freezable_workqueue("charger_manager");
+ 	INIT_DELAYED_WORK(&cm_monitor_work, cm_monitor_poller);
++	aruba_batt_sysfs_init();
+ 
+ 	return platform_driver_register(&charger_manager_driver);
+ }
+diff --git a/drivers/soc/sprd/modem/cproc/sprd_cproc.c b/drivers/soc/sprd/modem/cproc/sprd_cproc.c
+index 268f417c5..297962725 100644
+--- a/drivers/soc/sprd/modem/cproc/sprd_cproc.c
++++ b/drivers/soc/sprd/modem/cproc/sprd_cproc.c
+@@ -37,6 +37,7 @@
+ #include <linux/mfd/syscon.h>
+ #include <linux/regmap.h>
+ #include <linux/sipc.h>
++#include "../../../../misc/aruba_airgap.h"
+ #include <linux/debugfs.h>
+ #include <linux/sprd_cp.h>
+ 
+@@ -706,6 +707,13 @@ static ssize_t cproc_proc_write(struct file *filp,
+ 	flag = entry->flag;
+ 	dev_dbg(dev, "type = %s flag = 0x%x\n", type, flag);
+ 
++	if (cproc->name && strstr(cproc->name, "cptl") &&
++	    aruba_airgap_modem_is_blocked() &&
++	    (flag & (BE_CTRL_ON | BE_LD))) {
++		dev_info(dev, "aruba_airgap: blocked modem %s\n", type);
++		return -EPERM;
++	}
++
+ 	if ((flag & BE_WRONLY) == 0) {
+ 		return -EPERM;
+ 	} else if ((flag & BE_CTRL_ON) != 0) {
+@@ -1096,6 +1104,10 @@ static irqreturn_t sprd_cproc_irq_handler(int irq, void *dev_id)
+ 	struct cproc_device *cproc = (struct cproc_device *)dev_id;
+ 	struct device *dev = cproc->miscdev.this_device;
+ 
++	if (cproc->name && strstr(cproc->name, "cptl") &&
++	    aruba_airgap_modem_is_blocked())
++		return IRQ_HANDLED;
++
+ 	dev_dbg(dev, "cp watchdog enable !\n");
+ 	cproc->wdtcnt = CPROC_WDT_TRUE;
+ 	cproc->status = CP_WDTIRQ_STATUS;
+@@ -1219,14 +1231,13 @@ static int sprd_cproc_native_arm_start(void *arg)
+ 	return 0;
+ }
+ 
+-static int sprd_cproc_native_arm_stop(void *arg)
++static int __sprd_cproc_native_arm_stop(struct cproc_device *cproc, bool force)
+ {
+-	struct cproc_device *cproc = (struct cproc_device *)arg;
+ 	struct device *dev = cproc->miscdev.this_device;
+ 	struct cproc_init_data *pdata = cproc->initdata;
+ 	struct cproc_ctrl *ctrl;
+ 
+-	if (strcmp(current->comm, "modem_control"))
++	if (!force && strcmp(current->comm, "modem_control"))
+ 		return -EPERM;
+ 
+ 	if (!pdata)
+@@ -1299,6 +1310,39 @@ static int sprd_cproc_native_arm_stop(void *arg)
+ 	return 0;
+ }
+ 
++static int sprd_cproc_native_arm_stop(void *arg)
++{
++	return __sprd_cproc_native_arm_stop((struct cproc_device *)arg, false);
++}
++
++static struct cproc_device *g_aruba_cptl;
++
++static int aruba_modem_force_stop(void)
++{
++	int ret;
++
++	if (!g_aruba_cptl)
++		return 0;
++
++	ret = __sprd_cproc_native_arm_stop(g_aruba_cptl, true);
++	g_aruba_cptl->wdtcnt = CPROC_WDT_FLASE;
++	g_aruba_cptl->status = CP_STOP_STATUS;
++	pr_info("aruba_airgap: cptl baseband stopped (ret=%d)\n", ret);
++	return ret;
++}
++
++static const char *aruba_modem_get_status(void)
++{
++	if (!g_aruba_cptl)
++		return "unregistered";
++	return (g_aruba_cptl->status == CP_STOP_STATUS) ? "stopped" : "started";
++}
++
++static const struct aruba_modem_ops aruba_modem_airgap_ops = {
++	.force_stop = aruba_modem_force_stop,
++	.get_status = aruba_modem_get_status,
++};
++
+ static int sprd_cproc_native_agdsp_start(void *arg)
+ {
+ 	struct cproc_device *cproc = (struct cproc_device *)arg;
+@@ -1899,6 +1943,12 @@ static int sprd_cproc_probe(struct platform_device *pdev)
+ 
+ 			sprd_cproc_fs_init(cproc);
+ 
++			if (cproc->name && strstr(cproc->name, "cptl")) {
++				g_aruba_cptl = cproc;
++				aruba_airgap_register_modem_ops(
++					&aruba_modem_airgap_ops);
++			}
++
+ 			platform_set_drvdata(pdev, cproc);
+ 
+ 			dev_dbg(dev, "%s!\n",
+diff --git a/drivers/usb/typec/sc27xx_typec.c b/drivers/usb/typec/sc27xx_typec.c
+index 6506df6a0..1f73fcc87 100644
+--- a/drivers/usb/typec/sc27xx_typec.c
++++ b/drivers/usb/typec/sc27xx_typec.c
+@@ -311,6 +311,42 @@ static int sc27xx_typec_vconn_set(const struct typec_capability *cap,
+ 	return 0;
+ }
+ 
++static int sc27xx_typec_port_type_set(const struct typec_capability *cap,
++				      enum typec_port_type type)
++{
++	struct sc27xx_typec *sc = container_of(cap, struct sc27xx_typec,
++					       typec_cap);
++	u32 val, mode;
++	int ret;
++
++	switch (type) {
++	case TYPEC_PORT_SNK:
++		mode = SC27XX_MODE_SNK;
++		break;
++	case TYPEC_PORT_SRC:
++		mode = SC27XX_MODE_SRC;
++		break;
++	case TYPEC_PORT_DRP:
++		mode = SC27XX_MODE_DRP;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	ret = regmap_read(sc->regmap, sc->base + sc->var_data->mode, &val);
++	if (ret)
++		return ret;
++
++	val &= ~SC27XX_MODE_MASK;
++	val |= mode;
++	ret = regmap_write(sc->regmap, sc->base + sc->var_data->mode, val);
++	if (ret)
++		return ret;
++
++	dev_info(sc->dev, "typec port_type set to %u (reg=0x%x)\n", mode, val);
++	return 0;
++}
++
+ static irqreturn_t sc27xx_typec_interrupt(int irq, void *data)
+ {
+ 	struct sc27xx_typec *sc = data;
+@@ -561,6 +597,7 @@ static int sc27xx_typec_probe(struct platform_device *pdev)
+ 	sc->typec_cap.dr_set = sc27xx_typec_dr_set;
+ 	sc->typec_cap.pr_set = sc27xx_typec_pr_set;
+ 	sc->typec_cap.vconn_set = sc27xx_typec_vconn_set;
++	sc->typec_cap.port_type_set = sc27xx_typec_port_type_set;
+ 	sc->typec_cap.revision = USB_TYPEC_REV_1_2;
+ 	sc->typec_cap.prefer_role = TYPEC_NO_PREFERRED_ROLE;
+ 	sc->port = typec_register_port(&pdev->dev, &sc->typec_cap);
+--- /dev/null	2026-12-02 09:46:32.245000000 -0300
++++ b/drivers/misc/aruba_airgap.h	2026-12-02 10:59:13.619368865 -0300
+@@ -0,0 +1,22 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef _ARUBA_AIRGAP_H
++#define _ARUBA_AIRGAP_H
++
++#include <linux/types.h>
++
++struct aruba_wcn_ops {
++	int (*force_off)(void);
++	int (*get_power_state)(void);
++};
++
++struct aruba_modem_ops {
++	int (*force_stop)(void);
++	const char *(*get_status)(void);
++};
++
++bool aruba_airgap_wcn_is_blocked(void);
++bool aruba_airgap_modem_is_blocked(void);
++void aruba_airgap_register_wcn_ops(const struct aruba_wcn_ops *ops);
++void aruba_airgap_register_modem_ops(const struct aruba_modem_ops *ops);
++
++#endif /* _ARUBA_AIRGAP_H */
+--- /dev/null	2026-12-02 09:46:32.245000000 -0300
++++ b/drivers/misc/aruba_airgap.c	2026-12-02 10:59:15.569339936 -0300
+@@ -0,0 +1,217 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Aruba Kernel-Level Air-Gap Radio Kill-Switch
++ *
++ * Exposes /sys/kernel/aruba_airgap/{wcn_block,modem_block,all,status}
++ * Defaults to ON (1) from boot even after a factory reset; dynamically
++ * toggleable to 0 at runtime by root. Boot override: aruba.airgap=0
++ */
++
++#include <linux/atomic.h>
++#include <linux/init.h>
++#include <linux/kernel.h>
++#include <linux/kobject.h>
++#include <linux/mutex.h>
++#include <linux/sysfs.h>
++
++#include "aruba_airgap.h"
++
++/* Default ON (1) from millisecond 0 for air-gapped operation */
++static atomic_t wcn_blocked = ATOMIC_INIT(1);
++static atomic_t modem_blocked = ATOMIC_INIT(1);
++
++static DEFINE_MUTEX(airgap_lock);
++static const struct aruba_wcn_ops *g_wcn_ops;
++static const struct aruba_modem_ops *g_modem_ops;
++static struct kobject *airgap_kobj;
++
++static int __init aruba_airgap_cmdline(char *str)
++{
++	unsigned long val = 1;
++
++	if (kstrtoul(str, 0, &val) == 0) {
++		atomic_set(&wcn_blocked, val ? 1 : 0);
++		atomic_set(&modem_blocked, val ? 1 : 0);
++		pr_info("aruba_airgap: cmdline override aruba.airgap=%d\n",
++			val ? 1 : 0);
++	}
++	return 1;
++}
++__setup("aruba.airgap=", aruba_airgap_cmdline);
++
++bool aruba_airgap_wcn_is_blocked(void)
++{
++	return atomic_read(&wcn_blocked) != 0;
++}
++
++bool aruba_airgap_modem_is_blocked(void)
++{
++	return atomic_read(&modem_blocked) != 0;
++}
++
++void aruba_airgap_register_wcn_ops(const struct aruba_wcn_ops *ops)
++{
++	mutex_lock(&airgap_lock);
++	g_wcn_ops = ops;
++	if (ops && ops->force_off && atomic_read(&wcn_blocked))
++		ops->force_off();
++	mutex_unlock(&airgap_lock);
++	pr_info("aruba_airgap: registered WCN ops (blocked=%d)\n",
++		atomic_read(&wcn_blocked));
++}
++
++void aruba_airgap_register_modem_ops(const struct aruba_modem_ops *ops)
++{
++	mutex_lock(&airgap_lock);
++	g_modem_ops = ops;
++	if (ops && ops->force_stop && atomic_read(&modem_blocked))
++		ops->force_stop();
++	mutex_unlock(&airgap_lock);
++	pr_info("aruba_airgap: registered modem ops (blocked=%d)\n",
++		atomic_read(&modem_blocked));
++}
++
++static void aruba_apply_wcn(bool block)
++{
++	atomic_set(&wcn_blocked, block ? 1 : 0);
++	if (block && g_wcn_ops && g_wcn_ops->force_off)
++		g_wcn_ops->force_off();
++	pr_info("aruba_airgap: wcn_block=%d\n", block ? 1 : 0);
++}
++
++static void aruba_apply_modem(bool block)
++{
++	atomic_set(&modem_blocked, block ? 1 : 0);
++	if (block && g_modem_ops && g_modem_ops->force_stop)
++		g_modem_ops->force_stop();
++	pr_info("aruba_airgap: modem_block=%d\n", block ? 1 : 0);
++}
++
++static ssize_t wcn_block_show(struct kobject *kobj,
++			      struct kobj_attribute *attr, char *buf)
++{
++	return scnprintf(buf, PAGE_SIZE, "%d\n", atomic_read(&wcn_blocked));
++}
++
++static ssize_t wcn_block_store(struct kobject *kobj,
++			       struct kobj_attribute *attr,
++			       const char *buf, size_t count)
++{
++	unsigned long val;
++
++	if (kstrtoul(buf, 0, &val))
++		return -EINVAL;
++
++	mutex_lock(&airgap_lock);
++	aruba_apply_wcn(val != 0);
++	mutex_unlock(&airgap_lock);
++	return count;
++}
++
++static ssize_t modem_block_show(struct kobject *kobj,
++				struct kobj_attribute *attr, char *buf)
++{
++	return scnprintf(buf, PAGE_SIZE, "%d\n", atomic_read(&modem_blocked));
++}
++
++static ssize_t modem_block_store(struct kobject *kobj,
++				 struct kobj_attribute *attr,
++				 const char *buf, size_t count)
++{
++	unsigned long val;
++
++	if (kstrtoul(buf, 0, &val))
++		return -EINVAL;
++
++	mutex_lock(&airgap_lock);
++	aruba_apply_modem(val != 0);
++	mutex_unlock(&airgap_lock);
++	return count;
++}
++
++static ssize_t all_show(struct kobject *kobj,
++			struct kobj_attribute *attr, char *buf)
++{
++	int both = (atomic_read(&wcn_blocked) && atomic_read(&modem_blocked))
++		   ? 1 : 0;
++	return scnprintf(buf, PAGE_SIZE, "%d\n", both);
++}
++
++static ssize_t all_store(struct kobject *kobj,
++			 struct kobj_attribute *attr,
++			 const char *buf, size_t count)
++{
++	unsigned long val;
++
++	if (kstrtoul(buf, 0, &val))
++		return -EINVAL;
++
++	mutex_lock(&airgap_lock);
++	aruba_apply_wcn(val != 0);
++	aruba_apply_modem(val != 0);
++	mutex_unlock(&airgap_lock);
++	return count;
++}
++
++static ssize_t status_show(struct kobject *kobj,
++			   struct kobj_attribute *attr, char *buf)
++{
++	int wcn_pwr = -1;
++	const char *modem_st = "unregistered";
++
++	mutex_lock(&airgap_lock);
++	if (g_wcn_ops && g_wcn_ops->get_power_state)
++		wcn_pwr = g_wcn_ops->get_power_state();
++	if (g_modem_ops && g_modem_ops->get_status)
++		modem_st = g_modem_ops->get_status();
++	mutex_unlock(&airgap_lock);
++
++	return scnprintf(buf, PAGE_SIZE,
++			 "wcn_block=%d\nwcn_power_state=0x%x\nmodem_block=%d\nmodem_status=%s\n",
++			 atomic_read(&wcn_blocked),
++			 wcn_pwr < 0 ? 0 : wcn_pwr,
++			 atomic_read(&modem_blocked),
++			 modem_st);
++}
++
++static struct kobj_attribute attr_wcn_block = __ATTR(wcn_block, 0600,
++						     wcn_block_show,
++						     wcn_block_store);
++static struct kobj_attribute attr_modem_block = __ATTR(modem_block, 0600,
++						       modem_block_show,
++						       modem_block_store);
++static struct kobj_attribute attr_all = __ATTR(all, 0600, all_show, all_store);
++static struct kobj_attribute attr_status = __ATTR(status, 0444,
++						  status_show, NULL);
++
++static struct attribute *airgap_attrs[] = {
++	&attr_wcn_block.attr,
++	&attr_modem_block.attr,
++	&attr_all.attr,
++	&attr_status.attr,
++	NULL,
++};
++
++static const struct attribute_group airgap_attr_group = {
++	.attrs = airgap_attrs,
++};
++
++static int __init aruba_airgap_init(void)
++{
++	int ret;
++
++	airgap_kobj = kobject_create_and_add("aruba_airgap", kernel_kobj);
++	if (!airgap_kobj)
++		return -ENOMEM;
++
++	ret = sysfs_create_group(airgap_kobj, &airgap_attr_group);
++	if (ret) {
++		kobject_put(airgap_kobj);
++		return ret;
++	}
++
++	pr_info("aruba_airgap: initialized (wcn_block=%d modem_block=%d)\n",
++		atomic_read(&wcn_blocked), atomic_read(&modem_blocked));
++	return 0;
++}
++subsys_initcall(aruba_airgap_init);

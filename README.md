@@ -21,13 +21,16 @@ Built on top of:
 | KernelSU v0.9.5 | Version `11872`, paired with `aruba-unlock` ARMv7 `manager.apk` (`0x02e8` / `aefd0002...`), `uid=0(root)`, `u:r:su:s0`, `CapEff=ffffffffffffffff` |
 | 32/64-bit `sepolicy` fix | Native 32-bit `ksud sepolicy patch` works via `in_compat_syscall()` (`exit 0`, zero `sepol:` errors in `dmesg`) |
 | Factory-reset resilience | Automatic `/data/adb/ksud` → `/system/bin/sh` fallback + built-in `/dev/hidg*` SELinux rules + full default shell capabilities |
-| End-to-end Keychain test | KeePassDX Magikeyboard → `hid-keychaind` (`127.0.0.1:8787`, LATAM layout) → `/dev/hidg0` → Linux host (`-event-kbd`), exact symbol/case fidelity |
+| End-to-end Keychain test | KeePassDX Magikeyboard → `hid-keychaind` (`127.0.0.1:8787`, LATAM/ES/US + 5–120 ms slider) → `/dev/hidg0` → Linux host / UEFI GRUB |
+| Hardware USB-C UFP (`v3`) | `sc27xx_typec_port_type_set()` toggles SC2730 PMIC CC mode (`[dual]` ↔ `[sink]`, reg `0x20d6`/`0x20d4`) |
+| Kernel Air-Gap Kill-Switch (`v3`) | `/sys/kernel/aruba_airgap/` defaults ON (`1`) from boot: Marlin3 WCN `power_state=0x0` (blocks `svc wifi enable`) + `cptl` baseband `stopped` at 0.8 s |
+| Adaptive Battery Protection (`v3`) | `/sys/kernel/aruba_battery/` 80%/75% hysteresis + BQ2560x power-path bypass (`EN_HIZ=0`, `CHG_CONFIG=0`, `4.144 V` VREG cap) + thermal guard + 14-day/10-cycle 100% calibration |
 
 ---
 
-## What Makes v2 Clean and Reproducible
+## What Makes v3 Clean and Reproducible
 
-Compared to a bare `CONFIG_USB_CONFIGFS_F_HID=y` + KernelSU build, this v2 kernel incorporates four hardware-validated fixes specific to Moto E20 `aruba`:
+Compared to a bare `CONFIG_USB_CONFIGFS_F_HID=y` + KernelSU build, **v3** incorporates seven hardware-validated features & fixes specific to Moto E20 `aruba` — all with **zero changes to `Module.symvers`** (exact stock module ABI parity):
 
 1. **Exact Stock Config & Module ABI Parity ([`config/diff-vs-stock.patch`](config/diff-vs-stock.patch)):**
    Starts from the exact stock `IKCONFIG` (`E2A51353...`) adding only `CONFIG_USB_F_HID=y`, `CONFIG_USB_CONFIGFS_F_HID=y`, `CONFIG_KSU=y`, and `CONFIG_KSU_DEBUG=y`, preserving `LOCALVERSION="+-ab8ddaf"` and `module_layout=0x36aac43d` so all stock `/vendor/lib/modules/*.ko` load cleanly.
@@ -37,15 +40,21 @@ Compared to a bare `CONFIG_USB_CONFIGFS_F_HID=y` + KernelSU build, this v2 kerne
    Adds `in_compat_syscall()` (`struct compat_sepol_data`) support to `handle_sepolicy()` so the 32-bit `armeabi-v7a` `ksud` binary can patch SELinux natively instead of failing with `KernelSU: sepol: copy src failed.`, and embeds `appdomain` → `device:chr_file` + `mlstrustedobject` rules directly in `apply_kernelsu_rules()`.
 4. **Factory-Reset-Safe `su` Bootstrap (`sucompat.c`):**
    Uses `/data/adb/ksud` when present and transparently falls back to `/system/bin/sh` if `/data/adb/ksud` has been wiped by a factory reset, allowing one-command re-provisioning over ADB without re-entering BootROM.
+5. **Hardware USB-C Sink/UFP Control (`sc27xx_typec.c`, v3):**
+   Implements `sc27xx_typec_port_type_set()` so `/sys/class/typec/port0/port_type` switches the SC2730 PMIC between DRP (`dual`) and pure Rd (`sink`) for direct USB-C to USB-C HID connections to other Android phones.
+6. **Kernel Air-Gap Radio Kill-Switch (`aruba_airgap.c`, `wcn_boot.c`, `sprd_cproc.c`, v3):**
+   Defaults ON (`1`) from millisecond 0 of boot (even after a factory reset; dynamically toggleable to `0` at runtime or via `aruba.airgap=0`). Physically keeps Marlin3 WCN (Wi-Fi/BT/FM/GNSS) unpowered (`0x0`) and shuts down the `cptl` cellular baseband (`CPROC_CTRL_SHUT_DOWN`).
+7. **Adaptive Battery Protection (`charger-manager.c`, `bq2560x-charger.c`, v3):**
+   Android 15/16/17-style 80% charge limit with 75% resume hysteresis, 4.15 V hardware cell voltage cap, BQ2560x VBUS→SYS power-path bypass (`EN_HIZ=0`, `CHG_CONFIG=0`), 38 °C/42 °C thermal protection, and automatic 14-day / 10-cycle 100% fuel-gauge recalibration with 15-minute top-off absorption.
 
 ---
 
 ## Repository Structure
 
-- [`release/boot.img.xz`](release/boot.img.xz) — Hardware-verified v2 `boot.img` (decompress with `xz -dk`, verify against [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt))
-- [`patches/`](patches/) — Exact unified diffs against `kernel-sprd` (`MMI-RONS31.267-94-14`) and `KernelSU` (`v0.9.5`)
+- [`release/boot.img.xz`](release/boot.img.xz) — Hardware-verified v3 `boot.img` (decompress with `xz -dk`, verify against [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt))
+- [`patches/`](patches/) — Exact unified diffs against `kernel-sprd` (`MMI-RONS31.267-94-14`) (`v2` base + `v3` features) and `KernelSU` (`v0.9.5`)
 - [`config/`](config/) — Full `kernel.config` and exact diff vs stock
-- [`hid-keychain/`](hid-keychain/) — Freestanding ARM64 static loopback-only (`127.0.0.1:8787`) web UI with XKB-verified **LATAM**, **ES**, and **US** USB HID scancode maps, configurable typing delay (`10/45/80 ms` for OS vs GRUB/UEFI/BIOS), and USB mode toggles (`HID+ADB` / `Solo HID (UEFI)` / `Forzar UFP` / `USB Stock`)
+- [`hid-keychain/`](hid-keychain/) — Freestanding ARM64 static loopback-only (`127.0.0.1:8787`) 3-tab web UI (**Keychain** with LATAM/ES/US + `5–120 ms` delay slider + USB modes, **Radios** kernel Air-Gap kill-switch, and **Batería** 80% bypass / 100% calibration / SoH telemetry)
 - [`device-scripts/`](device-scripts/) — ConfigFS gadget controller ([`setup-hid-gadget.sh`](device-scripts/setup-hid-gadget.sh)), minimal test typer ([`hid-type.sh`](device-scripts/hid-type.sh)), and legacy 64-bit SELinux helper ([`ksu-sepol64.c`](device-scripts/ksu-sepol64.c))
 - [`scripts/`](scripts/) — Portable kernel build, Boot v2 lossless repacker + AVB signer, one-shot device provisioning ([`deploy-aruba-hid.sh`](scripts/deploy-aruba-hid.sh)), and reversible 3-tier off-grid debloat/hardening profile ([`aruba-offgrid-profile.sh`](scripts/aruba-offgrid-profile.sh))
 - [`docs/`](docs/) — Step-by-step guides:

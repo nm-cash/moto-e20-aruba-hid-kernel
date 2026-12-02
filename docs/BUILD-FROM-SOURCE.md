@@ -32,9 +32,10 @@ git clone --branch v0.9.5 https://github.com/tiann/KernelSU.git KernelSU-v0.9.5
 git -C kernel-sprd rev-parse HEAD       # 3b4ca0fee2002a4940b0d9e86ebf8dac96eac418
 git -C KernelSU-v0.9.5 rev-parse HEAD   # b766b98513b5a7eb33bc1c4a76b5702bf1288f07
 
-# Symlink KernelSU and apply v2 patches
+# Symlink KernelSU and apply v2 + v3 patches
 ln -sfn ../../KernelSU-v0.9.5/kernel kernel-sprd/drivers/kernelsu
 git -C kernel-sprd apply /path/to/repo/patches/kernel-sprd-ksu-v2.patch
+git -C kernel-sprd apply /path/to/repo/patches/kernel-sprd-v3-features.patch
 git -C KernelSU-v0.9.5 apply /path/to/repo/patches/kernelsu-v095-aruba-v2.patch
 ```
 
@@ -79,4 +80,4 @@ LLD="$(pwd)/work/toolchain/clang-r383902/bin/ld.lld" \
   /path/to/repo/hid-keychain/build-keychaind.sh
 ```
 
-Produces a ~16 KiB freestanding static ARM64 ELF binary (`hid-keychain/hid-keychaind`).
+Produces a ~51 KiB freestanding static ARM64 ELF binary (`hid-keychain/hid-keychaind`) with the 3-tab mobile UI (Keychain, Radios Air-Gap, Battery Protection & Calibration).

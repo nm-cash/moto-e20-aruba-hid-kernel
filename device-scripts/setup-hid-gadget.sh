@@ -17,6 +17,8 @@ show_status() {
     ls -la "$CFG/" 2>/dev/null || true
     echo "=== /dev/hidg* ==="
     ls -laZ /dev/hidg* 2>/dev/null || echo "No /dev/hidg* node found"
+    echo "=== USB-C port_type ==="
+    cat /sys/class/typec/port0/port_type 2>/dev/null || true
 }
 
 send_test() {

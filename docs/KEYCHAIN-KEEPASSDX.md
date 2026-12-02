@@ -5,11 +5,11 @@ This setup turns the Moto E20 into an **offline, air-gapped hardware keyboard pa
 ## Architecture
 
 1. **Kernel (`f_hid` via ConfigFS):** Exposes `/dev/hidg0` as a standard 8-byte USB Boot Keyboard (`protocol=1, subclass=1, report_length=8`). Any host (Linux, Windows, macOS, BIOS/UEFI, LUKS/BitLocker, KVM) enumerates it as a generic physical USB keyboard with zero host software.
-2. **Loopback Keychain Daemon (`hid-keychaind`):** A ~17 KiB freestanding ARM64 static binary bound strictly to **`127.0.0.1:8787`** (never listening on Wi-Fi/network interfaces), auto-started at boot via `/data/adb/service.d/95-hid-keychain.sh`.
+2. **Loopback Control & Keychain Daemon (`hid-keychaind`):** A ~51 KiB freestanding ARM64 static binary bound strictly to **`127.0.0.1:8787`** (never listening on Wi-Fi/network interfaces), auto-started at boot via `/data/adb/service.d/95-hid-keychain.sh`, serving a 3-tab mobile UI (**`Keychain`** | **`Radios`** | **`Batería`**) and running a 60-second background battery health & calibration scheduler persisted to `/data/adb/aruba-health.conf`.
 3. **Interactive Vault UI (`KeePassDX` + `FOSS Browser`):**
    - **KeePassDX** manages your `.kdbx` database, generates strong passwords, and provides **Magikeyboard**.
    - A lightweight WebView browser (e.g., **FOSS Browser** from F-Droid, ~3.4 MB) opens `http://127.0.0.1:8787` (add it to your Home Screen for an app-like shortcut).
-   - You choose the target host's keyboard layout (**LATAM**, **ES**, or **US**) and typing speed (**10 ms** Normal/OS, **45 ms** GRUB/UEFI/BIOS, **80 ms** Ultra-slow/strict BIOS), fill *Usuario* / *Contraseña* using **KeePassDX Magikeyboard**, and tap **Enviar Clave** (auto-clears the field immediately after typing).
+   - In the **`Keychain`** tab, choose the target host's keyboard layout (**LATAM**, **ES**, or **US**) and typing delay via the **continuous slider (`5–120 ms`, step `5 ms`)** or quick presets (**SO 10 ms**, **GRUB 45 ms**, **BIOS 80 ms**), fill *Usuario* / *Contraseña* using **KeePassDX Magikeyboard**, and tap **Enviar Clave**.
 
 ---
 
@@ -58,10 +58,25 @@ UEFI firmware and GRUB EFI (`cryptomount`) have stricter USB HID requirements th
 
 When plugging two Dual-Role (DRP) Android phones directly with a USB-C to USB-C cable, USB-C CC negotiation randomly decides which phone becomes Host (DFP) and which becomes Peripheral (UFP).
 
-- The UI includes a **Forzar UFP** button (`setup-hid-gadget.sh ufp`) that writes `sink`/`device` to `/sys/class/typec/port*` and `/sys/class/dual_role_usb/*`.
-- **Moto E20 (`aruba`) hardware note:** On stock Unisoc `sc27xx_typec.c` (`SC2730` PMIC), `dr_set`/`pr_set` are stubbed (`/* TODO */ return 0;`) and `port_type_set` is not wired, so `aruba` cannot force a DRP role swap by itself on kernel v2. To make C-to-C reliable with another Android device:
-  1. On the **target Android phone**, open the USB notification → **USB controlled by → This device** (switches the target to Host/DFP and `aruba` to Device/UFP), **or**
-  2. Put a **USB-C OTG adapter (male C → female A)** on the target Android phone and connect `aruba` with a **USB-A to USB-C cable** — the OTG resistor forces deterministic Host/Device roles in hardware.
+- The UI includes a **Forzar UFP** button (`setup-hid-gadget.sh ufp`) that writes `sink` to `/sys/class/typec/port0/port_type`.
+- **Kernel v3 (`sc27xx_typec_port_type_set`):** Directly updates the SC2730 PMIC `SC27XX_MODE` register (`0x20d4` = `SNK` / `0x20d6` = `DRP`), forcing hardware CC `Rd` (UFP/Sink) so the target Android phone enumerates `aruba` as a physical USB Keyboard. Tap **USB Stock** to restore `[dual]` DRP mode.
+
+---
+
+## Kernel Air-Gap Radio Kill-Switch (`Radios` Tab)
+
+Kernel v3 exposes `/sys/kernel/aruba_airgap/{wcn_block,modem_block,all,status}` with **both radios blocked (`1`) by default from millisecond 0 of boot — even right after a factory reset** (overrideable via kernel cmdline `aruba.airgap=0` or dynamically toggled in the **`Radios`** tab):
+- **WCN (Marlin3 — Wi-Fi / Bluetooth / FM / GNSS):** Blocks `marlin_set_power(..., true)` with `-EPERM` and keeps hardware rails unpowered (`wcn_power_state=0x0`), even if `svc wifi enable` is run as root.
+- **Cellular Baseband (`cptl` — LTE / 3G / 2G):** Runs hardware reset + deep sleep + `CPROC_CTRL_SHUT_DOWN` at 0.8 s of boot (`modem_status=stopped`), blocks all firmware segment loads, and stops `vendor.modem_control`/`vendor.ril-daemon` cleanly (restarting them automatically if you toggle `modem_block=0` so cellular comes back online without rebooting).
+
+---
+
+## Adaptive Battery Protection (`Batería` Tab — Android 15/16/17-Style)
+
+Kernel v3 integrates hardware-enforced charging protection directly inside `charger-manager.c` + `bq2560x-charger.c` (`/sys/kernel/aruba_battery/`):
+- **80% Limit + 75% Resume Hysteresis + 4.15 V Cell Cap:** Caps BQ2560x `VREG` to `4.144 V` (`REG_0x04=0x48`) and halts battery charging (`CHG_CONFIG=0`, `/CE=HIGH`) while keeping `EN_HIZ=0` for **VBUS→SYS power-path bypass**.
+- **Dynamic Thermal Protection:** Throttles current to `500 mA` above `38.0 °C` and pauses charging above `42.0 °C` (resuming `< 39.0 °C`) or below `5.0 °C`.
+- **Automatic 100% Fuel-Gauge Calibration:** `hid-keychaind` tracks cumulative Coulomb throughput (`charge_counter`) and calendar time in `/data/adb/aruba-health.conf`. Every **14 days or 10 equivalent full cycles** (or on-demand via **`Calibrar 100% una vez`**), the kernel temporarily restores `4.40 V` at gentle `<= 800 mA` until 100% + **15-minute top-off absorption**, recalibrating `sc27xx-fgu` before automatically returning to 80% bypass.
 
 ---
 

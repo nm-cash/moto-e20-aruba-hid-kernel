@@ -1,8 +1,2 @@
-# Uncompressed boot.img (67108864 bytes):
-4133b58bf02daf4fbdaee16de2414b4d311cd8af62bb71e6e9f2e2af0a948884  boot.img
-# Compressed release archive and metadata:
-19c11ebe53c3c4e575fe8cd2cc4cdc32f79f8739d76067dc9d65869622e21ea9  release/boot.img.xz
-a199edd90d4384ad325aa6f3e562e383a2332c836b5dde2498e15747c389fc9f  release/avb-public-key.avbpubkey
-55281223adb85ff2293961d3536ea9690079f8eb33ea5aba7225905a26d2d28b  config/kernel.config
-8ada1c249a8654e4c07033ee4f501485ef4673b19a0e5a7d64312e05753ec56c  patches/kernel-sprd-ksu-v2.patch
-9eac4e3db18266887a7abf0fa0b409cd68ede72460fa546c09314bdb39cc376a  patches/kernelsu-v095-aruba-v2.patch
+255d0b9f81dc2989e2bf3ef75d4234a956ea275d7261270d30562c1e8bc9bd9b  boot.img
+9d23fee00811db8b0ce382a7410ca79be88485c2f61fff5509d0481b12fea681  boot.img.xz
