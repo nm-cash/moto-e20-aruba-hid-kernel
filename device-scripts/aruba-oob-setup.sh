@@ -19,9 +19,23 @@ settings put secure user_setup_complete 1
 pm disable com.android.settings/com.android.settings.MotorolaChannelIdReceiver 2>/dev/null || true
 pm disable com.android.settings/com.android.settings.MotorolaChannelIdService 2>/dev/null || true
 
-# 3. Enable Dark Mode ON by default
+# 3. Enable Dark Mode ON by default & Vibrate-only silent profile (no Motorola ringtone)
 cmd uimode night yes 2>/dev/null || true
 settings put secure ui_night_mode 2
+settings put global mode_ringer 1
+settings put global zen_mode_ringer_level 1
+cmd media_session volume --stream 2 --set 0 2>/dev/null || true
+settings put system ringtone null
+settings put system ringtone1 null
+settings put system notification_sound null
+settings put system alarm_alert null
+settings put system ringtone_set 1
+settings put system ringtone_set1 1
+settings put system notification_sound_set 1
+settings put system alarm_alert_set 1
+settings put system sound_effects_enabled 0
+settings put system lockscreen_sounds_enabled 0
+settings put system dtmf_tone 0
 
 # 4. Enable Native Android Files (DocumentsUI) in the app drawer
 pm enable com.android.documentsui/com.android.documentsui.LauncherActivity 2>/dev/null || true
