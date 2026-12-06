@@ -31,6 +31,7 @@ PROTECTED=(
   com.google.android.ext.shared
   com.google.android.modulemetadata
   com.google.android.deskclock # Useful for manual clock / TOTP accuracy
+  com.android.cellbroadcastreceiver # Required by com.android.phone PhoneGlobals (removing causes 1s crash loop)
 )
 
 # TIER 1: Proven safe bloatware & telemetry (includes user's 31 already-tested removals + remaining Lenovo/Moto/Google/Unisoc telemetry)
@@ -115,7 +116,6 @@ TIER3_NO_CARRIER=(
   com.android.calllogbackup
   com.android.captiveportallogin
   com.android.carrierdefaultapp
-  com.android.cellbroadcastreceiver
   com.android.dreams.basic
   com.android.egg
   com.android.hotspot2.osulogin
@@ -209,6 +209,9 @@ apply_offgrid_settings() {
     "settings put secure location_mode 0"
     "cmd uimode night yes"
     "settings put secure ui_night_mode 2"
+    "settings put system screen_brightness_mode 0"
+    "settings put system screen_brightness 55"
+    "settings put system screen_brightness_float 0.212373"
     "pm enable com.android.documentsui/com.android.documentsui.LauncherActivity"
     "pm disable com.android.settings/com.android.settings.MotorolaChannelIdReceiver"
     "pm disable com.android.settings/com.android.settings.MotorolaChannelIdService"

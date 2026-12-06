@@ -19,23 +19,23 @@ On Moto E20 (`aruba`, Unisoc UMS9230):
 
 | Layer | Partition | Contents |
 |---|---|---|
-| Physical debloat (95+ dirs) | `system_a`, `system_ext_a`, `product_a` | Removes GMS, Play Store, Chrome, YouTube, Gboard, SetupWizard, Facebook/Facebook Lite (`fblite-stub`), AmazonMDIP, ClaroContainer, Moto/Lenovo telemetry, `OobConfig`, `motoApp`, `OntimCamera2`, IMS/VoWiFi/carrier stubs. `vendor_a` stays 100% stock. |
+| Physical debloat (94+ dirs) | `system_a`, `system_ext_a`, `product_a` | Removes GMS, Play Store, Chrome, YouTube, Gboard, SetupWizard, Facebook/Facebook Lite (`fblite-stub`), AmazonMDIP, ClaroContainer, Moto/Lenovo telemetry, `OobConfig`, `motoApp`, `OntimCamera2`, IMS/VoWiFi/carrier stubs. Keeps `CellBroadcastAppPlatform` (`com.android.cellbroadcastreceiver`) intact because `com.android.phone` crashes every 1 s if missing. `vendor_a` stays 100% stock. |
 | Offline app suite | `product_a` (`/product/app/`) | Preinstalls **KeePassDX**, **FOSS Browser**, **Binary Eye**, **KernelSU Manager**, and **Termux** (with extracted `armeabi-v7a` `lib/arm/*.so` and exact `u:object_r:system_file:s0` SELinux xattrs). |
 | Pure AOSP Keyboard | `product_a` (`/product/app/LatinIMENoOverride/`) | Replaces Motorola's stripped `LatinIMENoOverride.apk` with a pure upstream Google AOSP Android 12 `LatinIME` (`versionName=12`, universal `arm64-v8a` + `armeabi-v7a`, native Spanish/English subtypes & dictionaries, working *Show app icon* toggle) built from [`nm-cash/aosp-latinime-standalone`](https://github.com/nm-cash/aosp-latinime-standalone). |
 | Custom bootanimation | `product_a` (`/product/media/`) | Replaces 23.6 MiB Motorola animations with procedural 720×1600 OLED **Aruba Vault** animation ([`scripts/make_bootanimation.py`](../scripts/make_bootanimation.py), 2.9 MiB). |
-| Native `init` daemon | `system_ext_a` (`/system_ext/etc/init/aruba-offgrid.rc`) | Runs `hid-keychaind` (`127.0.0.1:8787`) as a persistent `init`-managed service (`service aruba_keychaind`, `u:r:su:s0`) so it starts automatically on every boot and never gets killed by `exec_background` cgroup cleanup. |
+| Native `init` daemon | `system_ext_a` (`/system_ext/etc/init/aruba-offgrid.rc`) | Runs `hid-keychaind` (`127.0.0.1:8787`) as a persistent `init`-managed service (`service aruba_keychaind`, `u:r:su:s0`) so it starts automatically on every boot, stops spinning Unisoc modem/WCN/log daemons (while keeping `vendor.ril-daemon`, `gpsd`, and `vendor.gnss_service_sprd` idle at 0% CPU so `com.android.phone` / `system_server` never spin or ANR), and releases the leaked `modem_control` sysfs wakelock (`/sys/power/wake_unlock`) for true overnight Deep Sleep. |
 | OOB first-boot seeder | `system_ext_a` (`/system_ext/bin/aruba-oob-seed.sh`) | Runs in `on post-fs-data` (before `SystemServer`): restores `/data/adb/` (`ksud`, `hid-keychaind`, `setup-hid-gadget.sh`, `hid-type.sh`, `aruba-health.conf`, `disable-radios.sh`) and seeds **Aruba Vault** homescreen wallpaper + pitch-black `#000000` lockscreen wallpaper. |
-| OOB first-boot setup | `system_ext_a` (`/system_ext/bin/aruba-oob-setup.sh`) | Runs once on `sys.boot_completed=1` (guarded by `/data/adb/.oob_applied`): sets `device_provisioned=1` & `user_setup_complete=1`, disables orphaned `com.android.settings/.MotorolaChannelId{Service,Receiver}` (eliminating *"Settings keeps stopping"*), enables Dark Mode, enables native Android **Files** (`DocumentsUI`) in the app drawer, disables radios & Unisoc accelerometer, configures AOSP Keyboard + KeePassDX Magikeyboard/Autofill, pre-configures **FOSS Browser** homepage & single bookmark (`http://127.0.0.1:8787`, `Ninja4.db` `user_version=4`), and seeds clean **Launcher3** desktop (empty wallpaper + Settings & FOSS Browser bottom-right). |
+| OOB first-boot setup | `system_ext_a` (`/system_ext/bin/aruba-oob-setup.sh`) | Runs once on `sys.boot_completed=1` (guarded by `/data/adb/.oob_applied`): sets `device_provisioned=1` & `user_setup_complete=1`, disables orphaned `com.android.settings/.MotorolaChannelId{Service,Receiver}` (eliminating *"Settings keeps stopping"*), enables Dark Mode, sets manual 70% brightness (`screen_brightness_mode=0`, `screen_brightness=55`, `screen_brightness_float=0.212373`), sets Vibrate-only silent profile with `None` (`null`) ringtone/notification/alarm sounds, enables native Android **Files** (`DocumentsUI`) in the app drawer, disables radios & Unisoc accelerometer, releases `modem_control` wakelock, configures AOSP Keyboard + KeePassDX Magikeyboard/Autofill, pre-configures **FOSS Browser** homepage & single bookmark (`http://127.0.0.1:8787`, `Ninja4.db` `user_version=4`), and seeds clean **Launcher3** desktop (empty wallpaper + Settings & FOSS Browser bottom-right). |
 
 ### Footprint Reduction (Hardware-Verified)
 
 | Partition | Stock (`RONS31.267-94-14`) | Custom Off-Grid OOB |
 |---|---:|---:|
 | `system_a` | 851 MiB | **786 MiB** |
-| `system_ext_a` | 300 MiB | **192 MiB** |
+| `system_ext_a` | 300 MiB | **198 MiB** |
 | `product_a` | 1,309 MiB | **787 MiB** |
 | `vendor_a` | 369 MiB | **369 MiB** (stock untouched) |
-| **Total in `super` (`4.0 GiB`)** | **2.76 GiB** | **2.08 GiB** (~690 MiB lighter) |
+| **Total in `super` (`4.0 GiB`)** | **2.76 GiB** | **2.09 GiB** (~685 MiB lighter) |
 
 ---
 

@@ -48,7 +48,7 @@ EXTRA_EXT4_DIRS = {
     ],
 }
 
-# Complete RONS31.267-94-14 physical debloat directory map (88 verified packages)
+# Complete RONS31.267-94-14 physical debloat directory map (87 verified packages)
 DEBLOAT_DIRS = {
     "system": [
         "/system/app/PAIStub",
@@ -101,7 +101,6 @@ DEBLOAT_DIRS = {
         "/priv-app/GoogleServicesFramework",
         "/priv-app/GoogleOneTimeInitializer",
         "/priv-app/SetupWizard",
-        "/priv-app/CellBroadcastAppPlatform",
         "/app/Stk",
         "/priv-app/ImsCM",
         "/app/UASetting",

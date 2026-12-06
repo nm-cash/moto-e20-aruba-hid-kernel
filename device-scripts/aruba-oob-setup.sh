@@ -19,9 +19,12 @@ settings put secure user_setup_complete 1
 pm disable com.android.settings/com.android.settings.MotorolaChannelIdReceiver 2>/dev/null || true
 pm disable com.android.settings/com.android.settings.MotorolaChannelIdService 2>/dev/null || true
 
-# 3. Enable Dark Mode ON by default & Vibrate-only silent profile (no Motorola ringtone)
+# 3. Enable Dark Mode ON, manual 70% brightness (auto-brightness OFF), & Vibrate-only silent profile (no Motorola ringtone)
 cmd uimode night yes 2>/dev/null || true
 settings put secure ui_night_mode 2
+settings put system screen_brightness_mode 0
+settings put system screen_brightness 55
+settings put system screen_brightness_float 0.212373
 settings put global mode_ringer 1
 settings put global zen_mode_ringer_level 1
 cmd media_session volume --stream 2 --set 0 2>/dev/null || true
@@ -57,6 +60,9 @@ echo 0 > /sys/devices/platform/sprd-sensorhub/iio:device0/scan_elements/in_accel
 echo 0 > /sys/devices/platform/sprd-sensorhub/iio:device0/scan_elements/in_accel_y_en 2>/dev/null || true
 echo 0 > /sys/devices/platform/sprd-sensorhub/iio:device0/scan_elements/in_accel_z_en 2>/dev/null || true
 echo 0 > /sys/bus/iio/devices/iio:device0/buffer/enable 2>/dev/null || true
+
+# Release leaked modem_control sysfs wakelock so Deep Sleep works immediately
+echo modem_control > /sys/power/wake_unlock 2>/dev/null || true
 
 # 6. Pre-configure AOSP Keyboard (native English US + Spanish Latin America with ñ, Globe switch to Magikeyboard, Dark theme)
 L_UID=$(pm list packages -U com.android.inputmethod.latin 2>/dev/null | sed -n 's/.*uid:\([0-9]*\).*/\1/p')

@@ -396,18 +396,38 @@ static void apply_airgap_wcn(int block) {
     write_file_str("/sys/kernel/aruba_airgap/wcn_block", g_st.airgap_wcn ? "1\n" : "0\n");
     if (g_st.airgap_wcn) {
         write_file_str("/sys/class/rfkill/rfkill0/state", "0\n");
+        /* Stop spinning WCN/BT/Wi-Fi/FM daemons; keep gpsd + vendor.gnss_service_sprd idle (0% CPU, 0 wakelocks) so lcs_client & system_server never spin.
+         * Restart vendor.gnss_service_sprd AFTER stopping vendor.wcnd so its boot-time socket doesn't spin in an EOF loop. */
+        run_sh_cmd("for s in vendor.wcnd vendor.sprd.hardware.wcn@1.0-service "
+                   "vendor.bluetooth-1-1 vendor.wifi_hal_legacy wificond "
+                   "vendor.sprd.broadcastradio-hal2; do stop $s 2>/dev/null; done; "
+                   "stop vendor.gnss_service_sprd 2>/dev/null; start vendor.gnss_service_sprd 2>/dev/null");
+    } else {
+        run_sh_cmd("for s in vendor.wcnd vendor.sprd.hardware.wcn@1.0-service "
+                   "vendor.bluetooth-1-1 vendor.wifi_hal_legacy wificond "
+                   "vendor.sprd.broadcastradio-hal2; do start $s 2>/dev/null; done");
     }
 }
 
 static void apply_airgap_modem(int block) {
     g_st.airgap_modem = block ? 1 : 0;
     if (g_st.airgap_modem) {
-        /* Stop userspace RIL/modem daemons first to avoid idle retry wakelocks, then power down CP */
-        run_sh_cmd("stop vendor.ril-daemon 2>/dev/null; stop vendor.modem_control 2>/dev/null");
+        /* Stop spinning Unisoc modem/network/log daemons; keep vendor.ril-daemon alive (0% CPU) to prevent com.android.phone ANRs */
+        run_sh_cmd("for s in vendor.modem_control vendor.sprd.hardware.network@1.0-service "
+                   "vendor.sprd.hardware.cplog_connmgr@1.0-service vendor.sprd.hardware.log@1.0-service "
+                   "vendor.mlogservice vendor.refnotify vendor.engpcclientlte slogmodem "
+                   "modemlog_connmgr_service ims_bridged linkturbonative sprd_networkcontrol "
+                   "ext_data ju_ipsec_server ylog log_service; do stop $s 2>/dev/null; done");
         write_file_str("/sys/kernel/aruba_airgap/modem_block", "1\n");
+        /* Release leaked sysfs wakelock held by vendor.modem_control prior to stop (does not auto-release on exit) */
+        write_file_str("/sys/power/wake_unlock", "modem_control\n");
+        sys_msleep(300);
+        write_file_str("/sys/power/wake_unlock", "modem_control\n");
     } else {
         write_file_str("/sys/kernel/aruba_airgap/modem_block", "0\n");
-        run_sh_cmd("start vendor.modem_control 2>/dev/null; sleep 1; start vendor.ril-daemon 2>/dev/null");
+        run_sh_cmd("start vendor.modem_control 2>/dev/null; sleep 1; "
+                   "for s in vendor.sprd.hardware.network@1.0-service vendor.refnotify "
+                   "vendor.ril-daemon; do start $s 2>/dev/null; done");
     }
 }
 
@@ -423,6 +443,11 @@ static void apply_battery_policy(void) {
 static void battery_health_tick(void) {
     i64 now = sys_time_sec();
     g_st.last_tick_epoch = now;
+
+    /* Defensively ensure leaked modem_control sysfs wakelock never blocks Deep Sleep while Air-Gap is active */
+    if (g_st.airgap_modem) {
+        write_file_str("/sys/power/wake_unlock", "modem_control\n");
+    }
 
     i64 cc = 0, full = 0, design = 0, temp = 250, online = 0, cal = 0;
     int dirty = 0;
