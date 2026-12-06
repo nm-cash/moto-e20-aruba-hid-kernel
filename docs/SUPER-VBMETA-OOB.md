@@ -21,6 +21,7 @@ On Moto E20 (`aruba`, Unisoc UMS9230):
 |---|---|---|
 | Physical debloat (95+ dirs) | `system_a`, `system_ext_a`, `product_a` | Removes GMS, Play Store, Chrome, YouTube, Gboard, SetupWizard, Facebook/Facebook Lite (`fblite-stub`), AmazonMDIP, ClaroContainer, Moto/Lenovo telemetry, `OobConfig`, `motoApp`, `OntimCamera2`, IMS/VoWiFi/carrier stubs. `vendor_a` stays 100% stock. |
 | Offline app suite | `product_a` (`/product/app/`) | Preinstalls **KeePassDX**, **FOSS Browser**, **Binary Eye**, **KernelSU Manager**, and **Termux** (with extracted `armeabi-v7a` `lib/arm/*.so` and exact `u:object_r:system_file:s0` SELinux xattrs). |
+| Pure AOSP Keyboard | `product_a` (`/product/app/LatinIMENoOverride/`) | Replaces Motorola's stripped `LatinIMENoOverride.apk` with a pure upstream Google AOSP Android 12 `LatinIME` (`versionName=12`, universal `arm64-v8a` + `armeabi-v7a`, native Spanish/English subtypes & dictionaries, working *Show app icon* toggle) built from [`nm-cash/aosp-latinime-standalone`](https://github.com/nm-cash/aosp-latinime-standalone). |
 | Custom bootanimation | `product_a` (`/product/media/`) | Replaces 23.6 MiB Motorola animations with procedural 720×1600 OLED **Aruba Vault** animation ([`scripts/make_bootanimation.py`](../scripts/make_bootanimation.py), 2.9 MiB). |
 | Native `init` daemon | `system_ext_a` (`/system_ext/etc/init/aruba-offgrid.rc`) | Runs `hid-keychaind` (`127.0.0.1:8787`) as a persistent `init`-managed service (`service aruba_keychaind`, `u:r:su:s0`) so it starts automatically on every boot and never gets killed by `exec_background` cgroup cleanup. |
 | OOB first-boot seeder | `system_ext_a` (`/system_ext/bin/aruba-oob-seed.sh`) | Runs in `on post-fs-data` (before `SystemServer`): restores `/data/adb/` (`ksud`, `hid-keychaind`, `setup-hid-gadget.sh`, `hid-type.sh`, `aruba-health.conf`, `disable-radios.sh`) and seeds **Aruba Vault** homescreen wallpaper + pitch-black `#000000` lockscreen wallpaper. |
@@ -79,6 +80,7 @@ python3 scripts/build_super_offgrid.py \
   --ksud /path/to/ksud \
   --keychaind /path/to/hid-keychaind \
   --bootanim out/bootanimation.zip \
+  --latinime-apk /path/to/LatinIME-aosp12.apk \
   --apk KeePassDX=/path/to/KeePassDX-4.5.9-libre.apk \
   --apk FOSSBrowser=/path/to/foss-browser-24.apk \
   --apk BinaryEye=/path/to/BinaryEye-1.76.1.apk \
