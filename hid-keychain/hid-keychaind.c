@@ -524,14 +524,32 @@ struct hid_key {
 };
 
 static int send_hid_key(int fd, u8 mod, u8 code, u64 delay_ms) {
-    u8 down[8] = { mod, 0, code, 0, 0, 0, 0, 0 };
-    u8 up[8]   = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    u8 mod_only[8] = { mod, 0, 0, 0, 0, 0, 0, 0 };
+    u8 down[8]     = { mod, 0, code, 0, 0, 0, 0, 0 };
+    u8 up[8]       = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    u64 mod_d;
     if (delay_ms < 5) delay_ms = 5;
     if (delay_ms > 200) delay_ms = 200;
-    if (sys_write(fd, down, 8) != 8) return -1;
-    sys_msleep(delay_ms);
-    if (sys_write(fd, up, 8) != 8) return -1;
-    sys_msleep(delay_ms);
+    mod_d = delay_ms / 2;
+    if (mod_d < 5) mod_d = 5;
+
+    if (mod != 0) {
+        /* Real keyboard sequence: modifier down -> modifier+key -> modifier only -> all up */
+        if (sys_write(fd, mod_only, 8) != 8) return -1;
+        sys_msleep(mod_d);
+        if (sys_write(fd, down, 8) != 8) return -1;
+        sys_msleep(delay_ms);
+        if (sys_write(fd, mod_only, 8) != 8) return -1;
+        sys_msleep(mod_d);
+        if (sys_write(fd, up, 8) != 8) return -1;
+        sys_msleep(delay_ms);
+    } else {
+        u64 hold = (code == 0x28 && delay_ms < 60) ? 60 : delay_ms;
+        if (sys_write(fd, down, 8) != 8) return -1;
+        sys_msleep(hold);
+        if (sys_write(fd, up, 8) != 8) return -1;
+        sys_msleep(delay_ms);
+    }
     return 0;
 }
 
@@ -670,6 +688,8 @@ static int type_utf8(int layout, u64 delay_ms, const u8 *buf, u64 len) {
 
         struct hid_key k;
         if (lookup_key(layout, cp, &k)) {
+            /* Give UEFI/GRUB input buffer time to settle before pressing Enter */
+            if (cp == '\n' && i > 1) sys_msleep(250);
             if (send_hid_key(fd, k.mod, k.code, delay_ms) < 0) { sys_close(fd); return -2; }
             if (k.dead) {
                 if (send_hid_key(fd, MOD_NONE, 0x2c, delay_ms) < 0) { sys_close(fd); return -2; }

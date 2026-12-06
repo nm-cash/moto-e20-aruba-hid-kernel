@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # Setup USB HID Keyboard Gadget (/dev/hidg0) on Moto e20 (aruba / Android 11)
-# Run as root (su -c 'sh /data/local/tmp/setup-hid-gadget.sh [adb+hid|hid-only|status|test]')
+# Run as root: setup-hid-gadget.sh [adb+hid|hid-only|ufp|reset|status|test]
 trap '' HUP
 set -e
 
@@ -8,17 +8,25 @@ MODE="${1:-adb+hid}"
 G="/config/usb_gadget/g1"
 FUNC="$G/functions/hid.0"
 CFG="$G/configs/b.1"
+MUSB_SPEED="/sys/devices/platform/soc/soc:aon/64900000.usb/maximum_speed"
 
 show_status() {
     echo "=== UDC ==="
     ls -la /sys/class/udc/ 2>/dev/null || true
     echo "Active UDC: $(cat "$G/UDC" 2>/dev/null || echo none)"
+    echo "UDC speed: current=$(cat /sys/class/udc/*/current_speed 2>/dev/null) max=$(cat "$MUSB_SPEED" 2>/dev/null)"
     echo "=== Active config functions ==="
     ls -la "$CFG/" 2>/dev/null || true
+    echo "=== HID function attrs ==="
+    for f in protocol subclass no_out_endpoint report_length; do
+        [ -f "$FUNC/$f" ] && echo "  $f=$(cat "$FUNC/$f" 2>/dev/null)"
+    done
     echo "=== /dev/hidg* ==="
     ls -laZ /dev/hidg* 2>/dev/null || echo "No /dev/hidg* node found"
     echo "=== USB-C port_type ==="
     cat /sys/class/typec/port0/port_type 2>/dev/null || true
+    echo "=== USB props ==="
+    echo "  sys.usb.config=$(getprop sys.usb.config) persist=$(getprop persist.sys.usb.config) adb_enabled=$(settings get global adb_enabled 2>/dev/null)"
 }
 
 send_test() {
@@ -28,7 +36,6 @@ send_test() {
     fi
     echo "[*] Sending 'hi' + Enter to /dev/hidg0 in 2 seconds..."
     sleep 2
-    # HID Usage IDs: h=0x0b, i=0x0c, Enter=0x28
     printf '\x00\x00\x0b\x00\x00\x00\x00\x00' > /dev/hidg0
     printf '\x00\x00\x00\x00\x00\x00\x00\x00' > /dev/hidg0
     printf '\x00\x00\x0c\x00\x00\x00\x00\x00' > /dev/hidg0
@@ -68,14 +75,23 @@ case "$MODE" in
         exit 0
         ;;
     reset)
+        # Restore High-Speed (USB_SPEED_HIGH=3) & stock Android ADB USB profile
+        [ -w "$MUSB_SPEED" ] && echo 3 > "$MUSB_SPEED" 2>/dev/null || true
+        echo 0x0200 > "$G/bcdUSB" 2>/dev/null || true
+        echo 500 > "$CFG/MaxPower" 2>/dev/null || true
+        echo 0xc0 > "$CFG/bmAttributes" 2>/dev/null || true
+        echo "Unisoc" > "$G/strings/0x409/manufacturer" 2>/dev/null || true
+        echo "Unisoc Phone" > "$G/strings/0x409/product" 2>/dev/null || true
         for p in /sys/class/typec/port*; do
             [ -w "$p/port_type" ] && echo "dual" > "$p/port_type" 2>/dev/null || true
         done
+        settings put global adb_enabled 1 2>/dev/null || true
+        setprop persist.sys.usb.config adb
         setprop sys.usb.configfs 1
         setprop sys.usb.config none
         sleep 1
         setprop sys.usb.config adb
-        echo "[+] Restored stock Android USB (adb)"
+        echo "[+] Restored stock Android USB (adb, high-speed)"
         exit 0
         ;;
     adb+hid|hid-only)
@@ -99,8 +115,6 @@ if [ -z "$UDC" ]; then
 fi
 echo "[*] Using UDC: $UDC"
 
-# 1. Prevent Android's vendor init.ums9230_4h10_go.usb.rc from overwriting f2->hid.0
-# Always ensure UDC is rebound even if an intermediate command fails
 rebind_udc() {
     if [ -z "$(cat "$G/UDC" 2>/dev/null)" ] && [ -n "$UDC" ]; then
         echo "$UDC" > "$G/UDC" 2>/dev/null || true
@@ -108,45 +122,85 @@ rebind_udc() {
 }
 trap rebind_udc EXIT
 
+# 1. Configure USB persistence properties BEFORE touching configfs so Android's
+#    UsbDeviceManager does NOT clobber hid-only back to adb+gser when the PC reboots (VBUS toggle).
 if [ "$MODE" = "hid-only" ]; then
+    OLD_ADB="$(settings get global adb_enabled 2>/dev/null | tr -d '\r')"
+    settings put global adb_enabled 0 2>/dev/null || true
+    setprop persist.sys.usb.config hid
     setprop sys.usb.config hid
+    stop adbd 2>/dev/null || true
+    # Wait for Android UsbDeviceManager to finish its async sys.usb.config=none cleanup
+    if [ "$OLD_ADB" = "1" ]; then
+        sleep 1
+    fi
 else
+    settings put global adb_enabled 1 2>/dev/null || true
+    setprop persist.sys.usb.config adb
     setprop sys.usb.config hid,adb
+    start adbd 2>/dev/null || true
+    # Wait briefly for functionfs adb endpoints if adbd was previously stopped
+    i=0
+    while [ "$(getprop sys.usb.ffs.ready)" != "1" ] && [ "$i" -lt 20 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
 fi
 
-# 2. Prepare HID keyboard function before detaching UDC (keeps swap atomic <10ms)
+# 2. Detach UDC and unlink ALL existing functions FIRST so hid.0 refcnt drops to 0
+#    (required before writing no_out_endpoint / protocol / subclass / report_desc).
+echo "" > "$G/UDC" 2>/dev/null || echo "none" > "$G/UDC" 2>/dev/null || true
+for f in "$CFG"/f* "$CFG"/hid.*; do
+    [ -L "$f" ] && rm -f "$f"
+done
+
+# 3. Configure HID Boot Keyboard function (strict USB HID 1.11 Boot Protocol, 1 IN endpoint)
 mkdir -p "$FUNC"
 echo 1 > "$FUNC/protocol" 2>/dev/null || true
 echo 1 > "$FUNC/subclass" 2>/dev/null || true
+echo 1 > "$FUNC/no_out_endpoint" 2>/dev/null || true
 echo 8 > "$FUNC/report_length" 2>/dev/null || true
-# Standard 63-byte USB HID Boot Keyboard Report Descriptor (63 bytes)
+# Standard 63-byte USB HID Boot Keyboard Report Descriptor
 printf '\x05\x01\x09\x06\xa1\x01\x05\x07\x19\xe0\x29\xe7\x15\x00\x25\x01\x75\x01\x95\x08\x81\x02\x95\x01\x75\x08\x81\x03\x95\x05\x75\x01\x05\x08\x19\x01\x29\x05\x91\x02\x95\x01\x75\x03\x91\x03\x95\x06\x75\x08\x15\x00\x25\x65\x05\x07\x19\x00\x29\x65\x81\x00\xc0' > "$FUNC/report_desc" 2>/dev/null || true
 
-# 3. Detach UDC, swap config links (plain ln -s; configfs forbids rename()), and rebind immediately
-echo "" > "$G/UDC" 2>/dev/null || echo "none" > "$G/UDC" 2>/dev/null || true
-
+# 4. Apply mode-specific USB speed, power budget, and descriptors
 if [ "$MODE" = "hid-only" ]; then
-    for f in "$CFG"/f* "$CFG"/hid.*; do
-        [ -L "$f" ] && rm -f "$f"
-    done
-    # Pure UEFI/BIOS-friendly USB Boot Keyboard descriptors (Interface 0 only, no MS OS desc)
+    # Pure BIOS/UEFI/GRUB USB 1.1 Full-Speed Boot Keyboard:
+    #   - USB_SPEED_FULL (2 = 12 Mbps), bcdUSB=0x0110, bInterval=10ms, bNumEndpoints=1 (IN only)
+    #   - Bus-Powered (0x80), MaxPower=100 mA (never trips BIOS hub power budget alongside a physical keyboard)
+    #   - No MS OS descriptors, Interface 0 = HID Boot Keyboard (03/01/01)
+    [ -w "$MUSB_SPEED" ] && echo 2 > "$MUSB_SPEED" 2>/dev/null || true
     echo 0 > "$G/os_desc/use" 2>/dev/null || true
-    echo 0x0200 > "$G/bcdUSB" 2>/dev/null || true
+    echo 0x0110 > "$G/bcdUSB" 2>/dev/null || true
     echo 0x00 > "$G/bDeviceClass" 2>/dev/null || true
     echo 0x00 > "$G/bDeviceSubClass" 2>/dev/null || true
     echo 0x00 > "$G/bDeviceProtocol" 2>/dev/null || true
     echo 0x1d6b > "$G/idVendor" 2>/dev/null || true
     echo 0x0104 > "$G/idProduct" 2>/dev/null || true
+    echo 0x0100 > "$G/bcdDevice" 2>/dev/null || true
+    echo "Generic" > "$G/strings/0x409/manufacturer" 2>/dev/null || true
+    echo "USB Keyboard" > "$G/strings/0x409/product" 2>/dev/null || true
+    echo 100 > "$CFG/MaxPower" 2>/dev/null || true
+    echo 0xa0 > "$CFG/bmAttributes" 2>/dev/null || true
     ln -s "$FUNC" "$CFG/f1"
-    echo "hid" > "$CFG/strings/0x409/configuration" 2>/dev/null || true
+    echo "USB Keyboard" > "$CFG/strings/0x409/configuration" 2>/dev/null || true
 else
-    rm -f "$CFG/f2" "$CFG/f3" "$CFG/f4" "$CFG/hid.0"
-    [ -L "$CFG/f1" ] || ln -s "$G/functions/ffs.adb" "$CFG/f1"
+    # High-Speed composite ADB + HID for OS use & development
+    [ -w "$MUSB_SPEED" ] && echo 3 > "$MUSB_SPEED" 2>/dev/null || true
+    echo 0x0200 > "$G/bcdUSB" 2>/dev/null || true
+    echo 0x00 > "$G/bDeviceClass" 2>/dev/null || true
+    echo 0x00 > "$G/bDeviceSubClass" 2>/dev/null || true
+    echo 0x00 > "$G/bDeviceProtocol" 2>/dev/null || true
+    echo 0x18d1 > "$G/idVendor" 2>/dev/null || true
+    echo 0x4ee7 > "$G/idProduct" 2>/dev/null || true
+    echo 500 > "$CFG/MaxPower" 2>/dev/null || true
+    echo 0xc0 > "$CFG/bmAttributes" 2>/dev/null || true
+    ln -s "$G/functions/ffs.adb" "$CFG/f1"
     ln -s "$FUNC" "$CFG/f2"
     echo "adb_hid" > "$CFG/strings/0x409/configuration" 2>/dev/null || true
 fi
 
-# 4. Rebind UDC, request UFP role if on C-to-C DRP link, and sync sys.usb.state
+# 5. Force USB-C UFP/Sink role, rebind UDC, and sync sys.usb.state
 force_ufp
 echo "$UDC" > "$G/UDC"
 if [ "$MODE" = "hid-only" ]; then
@@ -155,7 +209,7 @@ else
     setprop sys.usb.state hid,adb
 fi
 
-# 6. Wait briefly and relax permissions on /dev/hidg0 for userland apps (e.g. KeePassDX / HID helper)
+# 6. Wait briefly and relax permissions on /dev/hidg0
 sleep 1
 if [ -e /dev/hidg0 ]; then
     chmod 0666 /dev/hidg0
