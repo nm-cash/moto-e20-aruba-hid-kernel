@@ -1,0 +1,59 @@
+package com.aruba.keychain;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStreamReader;
+
+/**
+ * Lightweight root shell helper for KernelSU (/system/bin/su) with fallback paths.
+ */
+public final class RootShell {
+
+    public static String findSu() {
+        String[] candidates = new String[] {
+                "/system/bin/su",
+                "/vendor/bin/su",
+                "/sbin/su",
+                "/debug_ramdisk/su",
+                "su"
+        };
+        for (String c : candidates) {
+            if ("su".equals(c) || new File(c).canExecute()) return c;
+        }
+        return "su";
+    }
+
+    public static String arubaCtl(String args) {
+        return "if [ -x /system_ext/bin/aruba-ctl ]; then /system_ext/bin/aruba-ctl " + args
+                + "; else /system/bin/sh /data/adb/aruba-ctl " + args + "; fi";
+    }
+
+    public static final class Result {
+        public final int code;
+        public final String output;
+        public Result(int code, String output) {
+            this.code = code;
+            this.output = output;
+        }
+    }
+
+    public static Result run(String cmd) {
+        StringBuilder sb = new StringBuilder();
+        try {
+            ProcessBuilder pb = new ProcessBuilder(findSu(), "-c", cmd);
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (sb.length() > 0) sb.append('\n');
+                    sb.append(line);
+                }
+            }
+            int rc = p.waitFor();
+            return new Result(rc, sb.toString());
+        } catch (Exception e) {
+            return new Result(-1, "su error: " + e.getMessage());
+        }
+    }
+}

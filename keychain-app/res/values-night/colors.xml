@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material 3 Dark OLED palette (Android 11 API 30 compatible) -->
+    <color name="md_surface">#FF0E1318</color>
+    <color name="md_surface_container">#FF171F29</color>
+    <color name="md_surface_container_high">#FF232E3C</color>
+    <color name="md_surface_input">#FF0B0F14</color>
+    <color name="md_outline">#FF334155</color>
+
+    <color name="md_primary">#FF60A5FA</color>
+    <color name="md_on_primary">#FF081B33</color>
+    <color name="md_primary_container">#FF1E3A5F</color>
+    <color name="md_on_primary_container">#FFDBEAFE</color>
+
+    <color name="md_secondary_container">#FF1E293B</color>
+    <color name="md_on_secondary_container">#FFCBD5E1</color>
+
+    <color name="md_tertiary_container">#FF123C24</color>
+    <color name="md_on_tertiary_container">#FF86EFAC</color>
+
+    <color name="md_on_surface">#FFE7E9EA</color>
+    <color name="md_on_surface_variant">#FF94A3B8</color>
+
+    <color name="md_error_container">#FF4C1717</color>
+    <color name="md_on_error_container">#FFFCA5A5</color>
+    <color name="md_ripple">#33FFFFFF</color>
+</resources>

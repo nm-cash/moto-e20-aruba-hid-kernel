@@ -1,0 +1,275 @@
+#!/system/bin/sh
+# aruba-ctl — Unified root helper for Aruba Keychain (Moto e20 / Kernel v3.1)
+# Coordinates directly with hid-keychaind (127.0.0.1:8787) so in-memory state,
+# /data/adb/aruba-health.conf, kernel sysfs, and Unisoc daemons stay 100% in sync.
+#
+# Usage:
+#   aruba-ctl hid {hid-only|adb+hid|reset|ufp|status|test}
+#   aruba-ctl airgap {all-off|wcn-on|modem-on|all-on|status}
+#   aruba-ctl battery {enable|disable|calibrate|cancel-cal|status}
+#   aruba-ctl status
+
+set -u
+
+CONF="/data/adb/aruba-health.conf"
+HID_SH="/data/adb/setup-hid-gadget.sh"
+[ -x "$HID_SH" ] || HID_SH="/system_ext/share/aruba-oob/setup-hid-gadget.sh"
+
+MODEM_STOP_SVCS="vendor.modem_control vendor.sprd.hardware.network@1.0-service vendor.sprd.hardware.cplog_connmgr@1.0-service vendor.sprd.hardware.log@1.0-service vendor.mlogservice vendor.refnotify vendor.engpcclientlte slogmodem modemlog_connmgr_service ims_bridged linkturbonative sprd_networkcontrol ext_data ju_ipsec_server ylog log_service"
+WCN_STOP_SVCS="vendor.wcnd vendor.sprd.hardware.wcn@1.0-service vendor.bluetooth-1-1 vendor.wifi_hal_legacy wificond vendor.sprd.broadcastradio-hal2"
+
+# Send HTTP request to local hid-keychaind daemon; returns 0 if daemon responded 200 OK
+# Args: $1 = "METHOD /path", $2 = extra headers (optional, separated by \r\n, no trailing CRLF)
+daemon_req() {
+    reqline="$1"
+    hdrs="${2:-}"
+    if [ -n "$hdrs" ]; then
+        out="$(printf '%s HTTP/1.1\r\nHost: 127.0.0.1\r\n%b\r\nContent-Length: 0\r\nConnection: close\r\n\r\n' "$reqline" "$hdrs" | toybox nc 127.0.0.1 8787 2>/dev/null | tr -d '\r' || true)"
+    else
+        out="$(printf '%s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n' "$reqline" | toybox nc 127.0.0.1 8787 2>/dev/null | tr -d '\r' || true)"
+    fi
+    case "$out" in
+        HTTP/1.1\ 200*)
+            printf "%s\n" "$out" | sed -n '/^$/,$p' | tail -n +2
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+conf_set() {
+    key="$1"
+    val="$2"
+    [ -d /data/adb ] || mkdir -p /data/adb
+    if [ -f "$CONF" ] && grep -q "^${key}=" "$CONF" 2>/dev/null; then
+        sed -i "s/^${key}=.*/${key}=${val}/" "$CONF" 2>/dev/null || true
+    else
+        echo "${key}=${val}" >> "$CONF" 2>/dev/null || true
+    fi
+}
+
+airgap_wcn_off_direct() {
+    echo 1 > /sys/kernel/aruba_airgap/wcn_block 2>/dev/null || true
+    echo 0 > /sys/class/rfkill/rfkill0/state 2>/dev/null || true
+    for s in $WCN_STOP_SVCS; do stop "$s" 2>/dev/null || true; done
+    stop vendor.gnss_service_sprd 2>/dev/null || true
+    start vendor.gnss_service_sprd 2>/dev/null || true
+    conf_set airgap_wcn 1
+}
+
+airgap_modem_off_direct() {
+    for s in $MODEM_STOP_SVCS; do stop "$s" 2>/dev/null || true; done
+    echo 1 > /sys/kernel/aruba_airgap/modem_block 2>/dev/null || true
+    echo modem_control > /sys/power/wake_unlock 2>/dev/null || true
+    sleep 0.3
+    echo modem_control > /sys/power/wake_unlock 2>/dev/null || true
+    conf_set airgap_modem 1
+}
+
+airgap_wcn_on_direct() {
+    echo 0 > /sys/kernel/aruba_airgap/wcn_block 2>/dev/null || true
+    for s in $WCN_STOP_SVCS; do start "$s" 2>/dev/null || true; done
+    conf_set airgap_wcn 0
+}
+
+airgap_modem_on_direct() {
+    echo 0 > /sys/kernel/aruba_airgap/modem_block 2>/dev/null || true
+    start vendor.modem_control 2>/dev/null || true
+    sleep 1
+    for s in vendor.sprd.hardware.network@1.0-service vendor.refnotify vendor.ril-daemon; do
+        start "$s" 2>/dev/null || true
+    done
+    conf_set airgap_modem 0
+}
+
+airgap_status() {
+    echo "=== Kernel Air-Gap (v3.1) ==="
+    if [ -r /sys/kernel/aruba_airgap/status ]; then
+        cat /sys/kernel/aruba_airgap/status
+    else
+        echo "aruba_airgap sysfs unavailable"
+    fi
+    WL="$(cat /sys/power/wake_lock 2>/dev/null)"
+    echo "wake_lock=${WL:-none}"
+    echo "hid_keychaind=$(pidof hid-keychaind 2>/dev/null || echo stopped)"
+    echo "airplane_mode=$(settings get global airplane_mode_on 2>/dev/null)"
+    echo "location_mode=$(settings get secure location_mode 2>/dev/null)"
+}
+
+json_field() {
+    # Extract flat JSON field value (numeric or quoted string) without jq/python
+    json="$1"
+    key="$2"
+    printf "%s" "$json" | sed -n "s/.*\"${key}\":\"\([^\"]*\)\".*/\1/p; t; s/.*\"${key}\":\(-\{0,1\}[0-9][0-9]*\).*/\1/p"
+}
+
+battery_status() {
+    json="$(daemon_req "GET /api/system" "")"
+    if [ -n "$json" ]; then
+        for k in state enabled limit_soc resume_soc calibrate_once capacity psy_status current_ma temp_dc voltage_mv ocv_mv charge_full_mah design_mah soh_x10 cycles_x100 cal_count days_to_cal online chg_en; do
+            echo "${k}=$(json_field "$json" "$k")"
+        done
+        return 0
+    fi
+
+    # Fallback: read kernel sysfs directly if hid-keychaind is not running
+    read_val() {
+        [ -r "$1" ] && cat "$1" 2>/dev/null | tr -d '\r\n' || echo "${2:-n/a}"
+    }
+    state="$(read_val /sys/kernel/aruba_battery/state n/a)"
+    enabled="$(read_val /sys/kernel/aruba_battery/enabled 0)"
+    limit_soc="$(read_val /sys/kernel/aruba_battery/limit_soc 80)"
+    resume_soc="$(read_val /sys/kernel/aruba_battery/resume_soc 75)"
+    cal="$(read_val /sys/kernel/aruba_battery/calibrate_once 0)"
+    soc="$(read_val /sys/class/power_supply/battery/capacity 0)"
+    psy_st="$(read_val /sys/class/power_supply/battery/status Unknown)"
+    cnow="$(read_val /sys/class/power_supply/battery/current_now 0)"
+    temp="$(read_val /sys/class/power_supply/battery/temp 0)"
+    vnow="$(read_val /sys/class/power_supply/battery/voltage_now 0)"
+    vocv="$(read_val /sys/class/power_supply/sc27xx-fgu/voltage_ocv 0)"
+    full="$(read_val /sys/class/power_supply/battery/charge_full 0)"
+    design="$(read_val /sys/class/power_supply/battery/charge_full_design 0)"
+    online="$(read_val /sys/class/power_supply/battery/online 0)"
+    chg_en="$(read_val /sys/class/power_supply/charger/charge_enabled 0)"
+
+    cur_ma=$((cnow / 1000))
+    v_mv=$((vnow / 1000))
+    ocv_mv=$((vocv / 1000))
+    full_mah=$((full / 1000))
+    design_mah=$((design / 1000))
+    soh_x10=1000
+    if [ "$full_mah" -gt 0 ] 2>/dev/null && [ "$design_mah" -gt 0 ] 2>/dev/null; then
+        soh_x10=$(( (full_mah * 1000) / design_mah ))
+        [ "$soh_x10" -gt 1000 ] && soh_x10=1000
+    fi
+
+    echo "state=$state"
+    echo "enabled=$enabled"
+    echo "limit_soc=$limit_soc"
+    echo "resume_soc=$resume_soc"
+    echo "calibrate_once=$cal"
+    echo "capacity=$soc"
+    echo "psy_status=$psy_st"
+    echo "current_ma=$cur_ma"
+    echo "temp_dc=$temp"
+    echo "voltage_mv=$v_mv"
+    echo "ocv_mv=$ocv_mv"
+    echo "charge_full_mah=$full_mah"
+    echo "design_mah=$design_mah"
+    echo "soh_x10=$soh_x10"
+    echo "cycles_x100=0"
+    echo "cal_count=0"
+    echo "days_to_cal=14"
+    echo "online=$online"
+    echo "chg_en=$chg_en"
+}
+
+CMD="${1:-status}"
+SUB="${2:-status}"
+
+case "$CMD" in
+    hid)
+        exec /system/bin/sh "$HID_SH" "$SUB"
+        ;;
+    airgap)
+        case "$SUB" in
+            all-off)
+                daemon_req "POST /api/airgap" "X-Target: all\r\nX-Val: 1" >/dev/null || {
+                    airgap_wcn_off_direct
+                    airgap_modem_off_direct
+                }
+                svc wifi disable 2>/dev/null || true
+                svc bluetooth disable 2>/dev/null || true
+                svc data disable 2>/dev/null || true
+                settings put secure location_mode 0 2>/dev/null || true
+                settings put global airplane_mode_on 1 2>/dev/null || true
+                am broadcast -a android.intent.action.AIRPLANE_MODE --ez state true --user 0 >/dev/null 2>&1 || true
+                echo "[+] Air-Gap ON: WCN (0x0) + Modem (stopped) + wakelock released."
+                ;;
+            wcn-on)
+                daemon_req "POST /api/airgap" "X-Target: wcn\r\nX-Val: 0" >/dev/null || airgap_wcn_on_direct
+                settings put global airplane_mode_on 0 2>/dev/null || true
+                am broadcast -a android.intent.action.AIRPLANE_MODE --ez state false --user 0 >/dev/null 2>&1 || true
+                sleep 1
+                svc wifi enable 2>/dev/null || true
+                echo "[+] WCN allowed (Wi-Fi/BT/GNSS enabled)."
+                ;;
+            modem-on)
+                daemon_req "POST /api/airgap" "X-Target: modem\r\nX-Val: 0" >/dev/null || airgap_modem_on_direct
+                settings put global airplane_mode_on 0 2>/dev/null || true
+                am broadcast -a android.intent.action.AIRPLANE_MODE --ez state false --user 0 >/dev/null 2>&1 || true
+                echo "[+] Modem allowed (cptl/urild enabled)."
+                ;;
+            all-on)
+                daemon_req "POST /api/airgap" "X-Target: all\r\nX-Val: 0" >/dev/null || {
+                    airgap_wcn_on_direct
+                    airgap_modem_on_direct
+                }
+                settings put global airplane_mode_on 0 2>/dev/null || true
+                am broadcast -a android.intent.action.AIRPLANE_MODE --ez state false --user 0 >/dev/null 2>&1 || true
+                sleep 1
+                svc wifi enable 2>/dev/null || true
+                echo "[+] All radios allowed (WCN + Modem)."
+                ;;
+            status)
+                airgap_status
+                ;;
+            *)
+                echo "Usage: aruba-ctl airgap {all-off|wcn-on|modem-on|all-on|status}"
+                exit 1
+                ;;
+        esac
+        ;;
+    battery)
+        case "$SUB" in
+            enable)
+                daemon_req "POST /api/battery" "X-Action: enable" >/dev/null || {
+                    echo 1 > /sys/kernel/aruba_battery/enabled 2>/dev/null || true
+                    echo 80 > /sys/kernel/aruba_battery/limit_soc 2>/dev/null || true
+                    echo 75 > /sys/kernel/aruba_battery/resume_soc 2>/dev/null || true
+                    conf_set batt_enabled 1
+                }
+                echo "[+] Battery 80% protection enabled."
+                ;;
+            disable)
+                daemon_req "POST /api/battery" "X-Action: disable" >/dev/null || {
+                    echo 0 > /sys/kernel/aruba_battery/enabled 2>/dev/null || true
+                    conf_set batt_enabled 0
+                }
+                echo "[+] Battery protection disabled (100% charge allowed)."
+                ;;
+            calibrate)
+                daemon_req "POST /api/battery" "X-Action: calibrate" >/dev/null || {
+                    echo 1 > /sys/kernel/aruba_battery/enabled 2>/dev/null || true
+                    echo 1 > /sys/kernel/aruba_battery/calibrate_once 2>/dev/null || true
+                    conf_set batt_enabled 1
+                }
+                echo "[+] One-shot 100% calibration scheduled."
+                ;;
+            cancel-cal)
+                daemon_req "POST /api/battery" "X-Action: cancel_cal" >/dev/null || {
+                    echo 0 > /sys/kernel/aruba_battery/calibrate_once 2>/dev/null || true
+                }
+                echo "[+] Calibration cancelled."
+                ;;
+            status)
+                battery_status
+                ;;
+            *)
+                echo "Usage: aruba-ctl battery {enable|disable|calibrate|cancel-cal|status}"
+                exit 1
+                ;;
+        esac
+        ;;
+    status)
+        /system/bin/sh "$HID_SH" status
+        echo ""
+        airgap_status
+        ;;
+    *)
+        echo "Usage: aruba-ctl {hid|airgap|battery|status} [arg]"
+        exit 1
+        ;;
+esac

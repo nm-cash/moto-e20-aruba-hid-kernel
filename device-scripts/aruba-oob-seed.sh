@@ -25,6 +25,7 @@ copy_if_missing() {
 
 copy_if_missing "ksud" 0755
 copy_if_missing "hid-keychaind" 0755
+copy_if_missing "aruba-ctl" 0755
 copy_if_missing "setup-hid-gadget.sh" 0755
 copy_if_missing "hid-type.sh" 0755
 copy_if_missing "aruba-health.conf" 0600

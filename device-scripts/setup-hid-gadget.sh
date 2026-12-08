@@ -209,11 +209,11 @@ else
     setprop sys.usb.state hid,adb
 fi
 
-# 6. Wait briefly and relax permissions on /dev/hidg0
+# 6. Wait briefly and restrict /dev/hidg0 to root-only (0600)
 sleep 1
 if [ -e /dev/hidg0 ]; then
-    chmod 0666 /dev/hidg0
-    echo "[+] SUCCESS: /dev/hidg0 is ready (mode=$MODE)"
+    chmod 0600 /dev/hidg0
+    echo "[+] SUCCESS: /dev/hidg0 is ready (mode=$MODE, root-only 0600)"
     ls -laZ /dev/hidg0
 else
     echo "[!] /dev/hidg0 did not appear. Check dmesg | grep -i -E 'hid|gadget|udc|configfs'"

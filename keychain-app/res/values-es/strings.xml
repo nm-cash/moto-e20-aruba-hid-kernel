@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aruba Keychain</string>
+    <string name="badge_hid_ready">HID listo (%1$s)</string>
+    <string name="badge_hid_off">HID inactivo</string>
+
+    <string name="tab_hid">Teclado</string>
+    <string name="tab_control">USB / Air-Gap</string>
+    <string name="tab_battery">Batería</string>
+
+    <string name="section_input">ENTRADA PROTEGIDA</string>
+    <string name="input_hint">Tocá e inyectá con Magikeyboard o escribí…</string>
+    <string name="btn_show">Ver</string>
+    <string name="btn_hide">Ocultar</string>
+    <string name="toggle_autosend_on">Auto-enviar: ON</string>
+    <string name="toggle_autosend_off">Auto-enviar: OFF</string>
+    <string name="toggle_enter_on">+ Enter: ON</string>
+    <string name="toggle_enter_off">+ Enter: OFF</string>
+    <string name="btn_send_hid">Enviar por USB HID y borrar</string>
+
+    <string name="status_ready">Listo. Auto-enviar detecta Magikeyboard y borra la memoria al instante.</string>
+    <string name="status_shared_sending">Recibido desde app externa — enviando por USB HID…</string>
+    <string name="status_shared_waiting">Texto recibido (%1$d caracteres). Tocá Enviar por USB HID.</string>
+    <string name="status_nothing_to_send">Nada para enviar</string>
+    <string name="status_sending">Enviando %1$d caracteres por USB HID…</string>
+    <string name="status_sent_wiped">Listo: %1$d caracteres tipeados y borrados de memoria.</string>
+    <string name="status_cleared">Campo borrado de memoria.</string>
+    <string name="status_key_sent">Tecla enviada: %1$s</string>
+    <string name="status_error">Error HID: %1$s</string>
+    <string name="err_no_hid_device">No se encontró /dev/hidg*. Activá HID Solo o ADB + HID en la pestaña USB.</string>
+    <string name="err_hid_write_failed">Escritura HID falló (código %1$d; otorgá permiso root en KernelSU Manager).</string>
+
+    <string name="section_quick_keys">TECLAS RÁPIDAS</string>
+    <string name="key_tab">Tab</string>
+    <string name="key_enter">Enter</string>
+    <string name="key_esc">Esc</string>
+    <string name="key_backspace">⌫</string>
+    <string name="key_clear">Limpiar</string>
+
+    <string name="section_layout">DISTRIBUCIÓN DEL TECLADO (PC)</string>
+    <string name="delay_label">Velocidad: %1$d ms / tecla</string>
+    <string name="preset_os">SO (10 ms)</string>
+    <string name="preset_grub">GRUB (45 ms)</string>
+    <string name="preset_bios">BIOS (80 ms)</string>
+
+    <string name="section_usb_gadget">GADGET USB HID</string>
+    <string name="btn_hid_only">HID Solo (Teclado)</string>
+    <string name="btn_adb_hid">ADB + HID</string>
+    <string name="btn_usb_reset">USB Stock</string>
+    <string name="btn_usb_ufp">USB-C UFP</string>
+    <string name="btn_usb_test">Probar ("hi")</string>
+
+    <string name="section_radios">KILL-SWITCH AIR-GAP (KERNEL)</string>
+    <string name="btn_airgap_all_off">Air-Gap ON (Todo OFF)</string>
+    <string name="btn_airgap_wcn_on">WCN ON</string>
+    <string name="btn_airgap_modem_on">Módem ON</string>
+    <string name="btn_airgap_all_on">Todas ON</string>
+
+    <string name="section_console">ESTADO EN VIVO</string>
+    <string name="btn_refresh">Actualizar</string>
+    <string name="console_idle">Tocá Actualizar para ver USB y Air-Gap.</string>
+    <string name="console_running">Ejecutando: %1$s…</string>
+    <string name="console_loading">Consultando estado…</string>
+
+    <string name="section_battery">BATERÍA ADAPTATIVA 80% (KERNEL)</string>
+    <string name="bat_k_policy">Estado Política</string>
+    <string name="bat_k_soc">Carga / USB</string>
+    <string name="bat_k_current">Corriente Batería</string>
+    <string name="bat_k_temp">Temperatura</string>
+    <string name="bat_k_volt">Voltaje / OCV</string>
+    <string name="bat_k_soh">Salud Est. (SoH)</string>
+    <string name="bat_k_cycles">Ciclos Equiv.</string>
+    <string name="bat_k_next_cal">Próx. Calibración</string>
+    <string name="bat_cal_running">EN CURSO (100%)</string>
+    <string name="bat_cal_in_days">En %1$d d</string>
+    <string name="btn_bat_enable">Protección 80% ON</string>
+    <string name="btn_bat_disable">Desactivar (100%)</string>
+    <string name="btn_bat_cal">Calibrar 100% una vez</string>
+    <string name="btn_bat_cancel_cal">Cancelar calibración</string>
+    <string name="bat_footer" formatted="false">Tope 80% (histéresis 75%, 4.15 V máx.) con bypass power-path en BQ2560x (~0 mA en celda), throttling térmico 38/42 °C y calibración al 100%.</string>
+</resources>

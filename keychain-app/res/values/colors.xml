@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material 3 Light palette (Android 11 API 30 compatible, zero API 31 system_* deps) -->
+    <color name="md_surface">#FFF8FAFC</color>
+    <color name="md_surface_container">#FFEEF2F7</color>
+    <color name="md_surface_container_high">#FFE2E8F0</color>
+    <color name="md_surface_input">#FFFFFFFF</color>
+    <color name="md_outline">#FFCBD5E1</color>
+
+    <color name="md_primary">#FF1D4ED8</color>
+    <color name="md_on_primary">#FFFFFFFF</color>
+    <color name="md_primary_container">#FFDBEAFE</color>
+    <color name="md_on_primary_container">#FF1E3A8A</color>
+
+    <color name="md_secondary_container">#FFE0F2FE</color>
+    <color name="md_on_secondary_container">#FF0C4A6E</color>
+
+    <color name="md_tertiary_container">#FFDCFCE7</color>
+    <color name="md_on_tertiary_container">#FF14532D</color>
+
+    <color name="md_on_surface">#FF0F172A</color>
+    <color name="md_on_surface_variant">#FF475569</color>
+
+    <color name="md_error_container">#FFFEE2E2</color>
+    <color name="md_on_error_container">#FF7F1D1D</color>
+    <color name="md_ripple">#22000000</color>
+</resources>

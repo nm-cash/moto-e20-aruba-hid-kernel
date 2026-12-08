@@ -240,8 +240,10 @@ def install_oob_system_ext(img_path: str, ksud_bin: str, keychaind_bin: str, wor
         (f"{dev_scripts}/aruba-offgrid.rc", "/etc/init/aruba-offgrid.rc", 0o644, SELINUX_SYS),
         (f"{dev_scripts}/aruba-oob-seed.sh", "/bin/aruba-oob-seed.sh", 0o755, SELINUX_SYS),
         (f"{dev_scripts}/aruba-oob-setup.sh", "/bin/aruba-oob-setup.sh", 0o755, SELINUX_SYS),
+        (f"{dev_scripts}/aruba-ctl", "/bin/aruba-ctl", 0o755, SELINUX_SYS),
         (ksud_bin, "/share/aruba-oob/ksud", 0o755, SELINUX_SYS),
         (keychaind_bin, "/share/aruba-oob/hid-keychaind", 0o755, SELINUX_SYS),
+        (f"{dev_scripts}/aruba-ctl", "/share/aruba-oob/aruba-ctl", 0o755, SELINUX_SYS),
         (f"{dev_scripts}/setup-hid-gadget.sh", "/share/aruba-oob/setup-hid-gadget.sh", 0o755, SELINUX_SYS),
         (f"{dev_scripts}/hid-type.sh", "/share/aruba-oob/hid-type.sh", 0o755, SELINUX_SYS),
         (health_conf, "/share/aruba-oob/aruba-health.conf", 0o600, SELINUX_SYS),
@@ -251,7 +253,6 @@ def install_oob_system_ext(img_path: str, ksud_bin: str, keychaind_bin: str, wor
         (f"{assets}/black-lockscreen.png", "/share/aruba-oob/black-lockscreen.png", 0o644, SELINUX_SYS),
         (f"{assets}/wallpaper_info.xml", "/share/aruba-oob/wallpaper_info.xml", 0o644, SELINUX_SYS),
         (f"{assets}/subtypes.xml", "/share/aruba-oob/subtypes.xml", 0o644, SELINUX_SYS),
-        (f"{assets}/Ninja4.db", "/share/aruba-oob/Ninja4.db", 0o644, SELINUX_SYS),
         (f"{assets}/launcher.db", "/share/aruba-oob/launcher.db", 0o644, SELINUX_SYS),
     ]
     edit_ext4.apply_additions(img_path, mkdirs, files)

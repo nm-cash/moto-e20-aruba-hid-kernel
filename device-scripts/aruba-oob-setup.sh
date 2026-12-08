@@ -90,49 +90,7 @@ settings put secure enabled_input_methods "com.android.inputmethod.latin/.LatinI
 settings put secure default_input_method "com.android.inputmethod.latin/.LatinIME"
 settings put secure autofill_service "com.kunzisoft.keepass.libre/com.kunzisoft.keepass.credentialprovider.autofill.KeeAutofillService"
 
-# 7. Pre-configure FOSS Browser: homepage = http://127.0.0.1:8787, single bookmark = Aruba Vault (Ninja4.db v4)
-F_UID=$(pm list packages -U de.baumann.browser 2>/dev/null | sed -n 's/.*uid:\([0-9]*\).*/\1/p')
-if [ -n "$F_UID" ]; then
-    am force-stop de.baumann.browser 2>/dev/null || true
-    F_BASE="/data/user/0/de.baumann.browser"
-    mkdir -p "$F_BASE/shared_prefs" "$F_BASE/databases"
-    cat > "$F_BASE/shared_prefs/de.baumann.browser_preferences.xml" <<'XML'
-<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
-<map>
-    <string name="favoriteURL">http://127.0.0.1:8787</string>
-    <string name="start_tab">0</string>
-    <string name="openTabs">http://127.0.0.1:8787/</string>
-    <string name="mCurrentUrl">http://127.0.0.1:8787/</string>
-    <string name="searchInput">http://127.0.0.1:8787</string>
-    <boolean name="profileStandard_javascript" value="true" />
-    <boolean name="profileStandard_cookies" value="true" />
-    <boolean name="profileStandard_dom" value="true" />
-    <boolean name="profileStandard_images" value="true" />
-    <boolean name="profileStandard_night" value="true" />
-    <boolean name="profileStandard_location" value="false" />
-    <boolean name="profileStandard_camera" value="false" />
-    <boolean name="profileStandard_microphone" value="false" />
-    <boolean name="profileStandard_cookiesThirdParty" value="false" />
-    <boolean name="sp_autofill" value="true" />
-    <boolean name="show_overview" value="false" />
-    <string name="saved_menu">yes</string>
-    <string name="saved_redirect_ok">yes</string>
-    <string name="saved_key_ok">yes</string>
-    <string name="profile">profileStandard</string>
-</map>
-XML
-    if [ -f "$SRC/Ninja4.db" ]; then
-        cp -f "$SRC/Ninja4.db" "$F_BASE/databases/Ninja4.db"
-        rm -f "$F_BASE/databases/Ninja4.db-journal"
-    fi
-    chown -R "$F_UID:$F_UID" "$F_BASE/shared_prefs" "$F_BASE/databases"
-    chmod 0771 "$F_BASE/shared_prefs" "$F_BASE/databases"
-    chmod 0660 "$F_BASE/shared_prefs/de.baumann.browser_preferences.xml"
-    [ -f "$F_BASE/databases/Ninja4.db" ] && chmod 0660 "$F_BASE/databases/Ninja4.db"
-    restorecon -R "$F_BASE" 2>/dev/null || true
-fi
-
-# 8. Pre-configure Launcher3: clean empty desktop + Settings & FOSS Browser side-by-side bottom-right
+# 7. Pre-configure Launcher3: clean empty desktop + Settings & Aruba Keychain side-by-side bottom-right
 LN_UID=$(pm list packages -U com.android.launcher3 2>/dev/null | sed -n 's/.*uid:\([0-9]*\).*/\1/p')
 if [ -n "$LN_UID" ] && [ -f "$SRC/launcher.db" ]; then
     am force-stop com.android.launcher3 2>/dev/null || true
