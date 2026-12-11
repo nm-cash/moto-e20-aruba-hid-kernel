@@ -1,0 +1,336 @@
+diff --git a/kernel/Makefile b/kernel/Makefile
+index 6692975..6967c8c 100644
+--- a/kernel/Makefile
++++ b/kernel/Makefile
+@@ -38,11 +38,11 @@ ccflags-y += -DKSU_COMPAT_HAS_SELINUX_STATE
+ endif
+ 
+ ifndef KSU_EXPECTED_SIZE
+-KSU_EXPECTED_SIZE := 0x033b
++KSU_EXPECTED_SIZE := 0x02e8
+ endif
+ 
+ ifndef KSU_EXPECTED_HASH
+-KSU_EXPECTED_HASH := c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6
++KSU_EXPECTED_HASH := aefd00026b3486f740412bc4fb0605ff1bd84d23b41f1ca0760626e386d0dd3b
+ endif
+ 
+ ifdef KSU_MANAGER_PACKAGE
+diff --git a/kernel/allowlist.c b/kernel/allowlist.c
+index 4fbba93..5030219 100644
+--- a/kernel/allowlist.c
++++ b/kernel/allowlist.c
+@@ -110,11 +110,16 @@ void ksu_show_allow_list(void)
+ static void ksu_grant_root_to_shell()
+ {
+ 	struct app_profile profile = {
++		.version = KSU_APP_PROFILE_VER,
+ 		.allow_su = true,
+ 		.current_uid = 2000,
++		.rp_config = {
++			.use_default = true,
++		},
+ 	};
+ 	strcpy(profile.key, "com.android.shell");
+-	strcpy(profile.rp_config.profile.selinux_domain, KSU_DEFAULT_SELINUX_DOMAIN);
++	memcpy(&profile.rp_config.profile, &default_root_profile,
++	       sizeof(default_root_profile));
+ 	ksu_set_app_profile(&profile, false);
+ }
+ #endif
+diff --git a/kernel/core_hook.c b/kernel/core_hook.c
+index 429ba33..0994f2a 100644
+--- a/kernel/core_hook.c
++++ b/kernel/core_hook.c
+@@ -4,6 +4,7 @@
+ #include <linux/err.h>
+ #include <linux/init.h>
+ #include <linux/init_task.h>
++#include <linux/jiffies.h>
+ #include <linux/kallsyms.h>
+ #include <linux/kernel.h>
+ #include <linux/kprobes.h>
+@@ -221,6 +222,14 @@ int ksu_handle_prctl(int option, unsigned long arg2, unsigned long arg3,
+ 
+ 	// TODO: find it in throne tracker!
+ 	uid_t current_uid_val = current_uid().val;
++	if (!ksu_is_manager_uid_valid() && current_uid_val >= 10000) {
++		static unsigned long last_throne_scan;
++		if (!last_throne_scan ||
++		    time_after(jiffies, last_throne_scan + 5 * HZ)) {
++			last_throne_scan = jiffies;
++			track_throne();
++		}
++	}
+ 	uid_t manager_uid = ksu_get_manager_uid();
+ 	if (current_uid_val != manager_uid &&
+ 	    current_uid_val % 100000 == manager_uid) {
+@@ -449,6 +458,10 @@ static bool should_umount(struct path *path)
+ 	return false;
+ }
+ 
++#if defined(KSU_UMOUNT)
++extern int path_umount(struct path *path, int flags);
++#endif
++
+ static int ksu_umount_mnt(struct path *path, int flags)
+ {
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0) || defined(KSU_UMOUNT)
+diff --git a/kernel/ksud.c b/kernel/ksud.c
+index 68e4735..ece9abf 100644
+--- a/kernel/ksud.c
++++ b/kernel/ksud.c
+@@ -25,6 +25,7 @@
+ #include "klog.h" // IWYU pragma: keep
+ #include "ksud.h"
+ #include "kernel_compat.h"
++#include "throne_tracker.h"
+ #include "selinux/selinux.h"
+ 
+ static const char KERNEL_SU_RC[] =
+@@ -76,6 +77,7 @@ void on_post_fs_data(void)
+ 	done = true;
+ 	pr_info("on_post_fs_data!\n");
+ 	ksu_load_allow_list();
++	track_throne();
+ 	// sanity check, this may influence the performance
+ 	stop_input_hook();
+ 
+diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
+index 1ba6d85..e4a7b5e 100644
+--- a/kernel/selinux/rules.c
++++ b/kernel/selinux/rules.c
+@@ -1,6 +1,7 @@
+ #include <linux/uaccess.h>
+ #include <linux/types.h>
+ #include <linux/version.h>
++#include <linux/compat.h>
+ 
+ #include "../klog.h" // IWYU pragma: keep
+ #include "selinux.h"
+@@ -74,6 +75,13 @@ void apply_kernelsu_rules()
+ 	ksu_allow(db, "kernel", "apk_data_file", "dir", "open");
+ 	ksu_allow(db, "kernel", "apk_data_file", "dir", "read");
+ 	ksu_allow(db, "kernel", "apk_data_file", "dir", "search");
++	// allow throne_tracker to verify preinstalled manager APK under /product/app/
++	ksu_allow(db, "kernel", "system_file", "file", "open");
++	ksu_allow(db, "kernel", "system_file", "file", "read");
++	ksu_allow(db, "kernel", "system_file", "file", "getattr");
++	ksu_allow(db, "kernel", "system_file", "dir", "open");
++	ksu_allow(db, "kernel", "system_file", "dir", "read");
++	ksu_allow(db, "kernel", "system_file", "dir", "search");
+ 	// we may need to do mount on shell
+ 	ksu_allow(db, "kernel", "shell_data_file", "file", ALL);
+ 	// we need to read /data/system/packages.list
+@@ -134,6 +142,15 @@ void apply_kernelsu_rules()
+     ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "getpgid");
+     ksu_allow(db, "system_server", KERNEL_SU_DOMAIN, "process", "sigkill");
+ 
++	// Allow Android HID client apps to access /dev/hidg* character devices natively
++	ksu_allow(db, "appdomain", "device", "chr_file", "getattr");
++	ksu_allow(db, "appdomain", "device", "chr_file", "open");
++	ksu_allow(db, "appdomain", "device", "chr_file", "read");
++	ksu_allow(db, "appdomain", "device", "chr_file", "write");
++	ksu_allow(db, "appdomain", "device", "chr_file", "ioctl");
++	ksu_allow(db, "appdomain", "device", "chr_file", "append");
++	ksu_typeattribute(db, "device", "mlstrustedobject");
++
+ 	rcu_read_unlock();
+ }
+ 
+@@ -161,6 +178,20 @@ struct sepol_data {
+ 	char __user *sepol7;
+ };
+ 
++#ifdef CONFIG_COMPAT
++struct compat_sepol_data {
++	u32 cmd;
++	u32 subcmd;
++	compat_uptr_t sepol1;
++	compat_uptr_t sepol2;
++	compat_uptr_t sepol3;
++	compat_uptr_t sepol4;
++	compat_uptr_t sepol5;
++	compat_uptr_t sepol6;
++	compat_uptr_t sepol7;
++};
++#endif
++
+ static int get_object(char *buf, char __user *user_object, size_t buf_sz,
+ 		      char **object)
+ {
+@@ -206,6 +237,24 @@ int handle_sepolicy(unsigned long arg3, void __user *arg4)
+ 	}
+ 
+ 	struct sepol_data data;
++#ifdef CONFIG_COMPAT
++	if (in_compat_syscall()) {
++		struct compat_sepol_data cdata;
++		if (copy_from_user(&cdata, arg4, sizeof(cdata))) {
++			pr_err("sepol: copy compat sepol_data failed.\n");
++			return -1;
++		}
++		data.cmd = cdata.cmd;
++		data.subcmd = cdata.subcmd;
++		data.sepol1 = compat_ptr(cdata.sepol1);
++		data.sepol2 = compat_ptr(cdata.sepol2);
++		data.sepol3 = compat_ptr(cdata.sepol3);
++		data.sepol4 = compat_ptr(cdata.sepol4);
++		data.sepol5 = compat_ptr(cdata.sepol5);
++		data.sepol6 = compat_ptr(cdata.sepol6);
++		data.sepol7 = compat_ptr(cdata.sepol7);
++	} else
++#endif
+ 	if (copy_from_user(&data, arg4, sizeof(struct sepol_data))) {
+ 		pr_err("sepol: copy sepol_data failed.\n");
+ 		return -1;
+diff --git a/kernel/sucompat.c b/kernel/sucompat.c
+index 9b45cd0..8f44abb 100644
+--- a/kernel/sucompat.c
++++ b/kernel/sucompat.c
+@@ -1,4 +1,5 @@
+ #include <linux/dcache.h>
++#include <linux/namei.h>
+ #include <linux/security.h>
+ #include <asm/current.h>
+ #include <linux/cred.h>
+@@ -116,7 +117,9 @@ int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
+ 				 int *__never_use_flags)
+ {
+ 	struct filename *filename;
+-	const char sh[] = KSUD_PATH;
++	struct path kp;
++	const char ksud[] = KSUD_PATH;
++	const char sh[] = SH_PATH;
+ 	const char su[] = SU_PATH;
+ 
+ 	if (unlikely(!filename_ptr))
+@@ -134,10 +137,15 @@ int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
+ 		return 0;
+ 
+ 	pr_info("do_execveat_common su found\n");
+-	memcpy((void *)filename->name, sh, sizeof(sh));
+-
+ 	escape_to_root();
+ 
++	if (kern_path(ksud, LOOKUP_FOLLOW, &kp) == 0) {
++		path_put(&kp);
++		memcpy((void *)filename->name, ksud, sizeof(ksud));
++	} else {
++		memcpy((void *)filename->name, sh, sizeof(sh));
++	}
++
+ 	return 0;
+ }
+ 
+diff --git a/kernel/throne_tracker.c b/kernel/throne_tracker.c
+index c709a69..bd69b66 100644
+--- a/kernel/throne_tracker.c
++++ b/kernel/throne_tracker.c
+@@ -1,6 +1,9 @@
++#include <linux/cred.h>
+ #include <linux/err.h>
+ #include <linux/fs.h>
++#include <linux/init_task.h>
+ #include <linux/list.h>
++#include <linux/mutex.h>
+ #include <linux/slab.h>
+ #include <linux/string.h>
+ #include <linux/types.h>
+@@ -278,19 +281,59 @@ static bool is_uid_exist(uid_t uid, char *package, void *data)
+ 	return exist;
+ }
+ 
+-void track_throne()
++static void crown_preinstalled_manager(struct list_head *uid_list)
+ {
+-	struct file *fp =
+-		ksu_filp_open_compat(SYSTEM_PACKAGES_LIST_PATH, O_RDONLY, 0);
+-	if (IS_ERR(fp)) {
+-		pr_err("%s: open " SYSTEM_PACKAGES_LIST_PATH " failed: %ld\n",
+-		       __func__, PTR_ERR(fp));
+-		return;
++	static const char *const preinstalled_apks[] = {
++		"/product/app/KernelSU/KernelSU.apk",
++		"/system_ext/app/KernelSU/KernelSU.apk",
++		"/system/app/KernelSU/KernelSU.apk",
++	};
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(preinstalled_apks); i++) {
++		if (is_manager_apk((char *)preinstalled_apks[i])) {
++			struct uid_data *np;
++
++			pr_info("Found verified preinstalled manager APK: %s\n",
++				preinstalled_apks[i]);
++			list_for_each_entry (np, uid_list, list) {
++				if (strncmp(np->package, "me.weishu.kernelsu",
++					    KSU_MAX_PACKAGE_NAME) == 0) {
++					pr_info("Crowning preinstalled manager: %s(uid=%d)\n",
++						np->package, np->uid);
++					ksu_set_manager_uid(np->uid);
++					return;
++				}
++			}
++		}
+ 	}
++}
++
++static DEFINE_MUTEX(throne_lock);
+ 
++void track_throne()
++{
++	const struct cred *saved_cred;
++	struct file *fp;
+ 	struct list_head uid_list;
++	struct uid_data *np;
++	struct uid_data *n;
++
++	mutex_lock(&throne_lock);
++	saved_cred = override_creds(&init_cred);
+ 	INIT_LIST_HEAD(&uid_list);
+ 
++	fp = ksu_filp_open_compat(SYSTEM_PACKAGES_LIST_PATH, O_RDONLY, 0);
++	if (IS_ERR(fp)) {
++		fp = ksu_filp_open_compat("/data/system/packages.list",
++					  O_RDONLY, 0);
++		if (IS_ERR(fp)) {
++			pr_err("%s: open packages.list failed: %ld\n",
++			       __func__, PTR_ERR(fp));
++			goto out_unlock;
++		}
++	}
++
+ 	char chr = 0;
+ 	loff_t pos = 0;
+ 	loff_t line_start = 0;
+@@ -336,9 +379,6 @@ void track_throne()
+ 	filp_close(fp, 0);
+ 
+ 	// now update uid list
+-	struct uid_data *np;
+-	struct uid_data *n;
+-
+ 	// first, check if manager_uid exist!
+ 	bool manager_exist = false;
+ 	list_for_each_entry (np, &uid_list, list) {
+@@ -358,6 +398,9 @@ void track_throne()
+ 		}
+ 		pr_info("Searching manager...\n");
+ 		search_manager("/data/app", 2, &uid_list);
++		if (!ksu_is_manager_uid_valid()) {
++			crown_preinstalled_manager(&uid_list);
++		}
+ 		pr_info("Search manager finished\n");
+ 	}
+ 
+@@ -369,6 +412,9 @@ out:
+ 		list_del(&np->list);
+ 		kfree(np);
+ 	}
++out_unlock:
++	revert_creds(saved_cred);
++	mutex_unlock(&throne_lock);
+ }
+ 
+ void ksu_throne_tracker_init()

@@ -1,6 +1,6 @@
 #!/system/bin/sh
 # Setup USB HID Keyboard Gadget (/dev/hidg0) on Moto e20 (aruba / Android 11)
-# Run as root: setup-hid-gadget.sh [adb+hid|hid-only|ufp|reset|status|test]
+# Run as root: setup-hid-gadget.sh [adb+hid|hid-only|ufp|dual|reset|status|test]
 trap '' HUP
 set -e
 
@@ -61,6 +61,15 @@ force_ufp() {
     echo "[+] Requested USB-C Peripheral (UFP/sink) role"
 }
 
+force_dual() {
+    # Switch USB-C port back to Dual-Role (DRP) for OTG / USB-C Ethernet / passive hubs
+    for p in /sys/class/typec/port*; do
+        [ -d "$p" ] || continue
+        [ -w "$p/port_type" ] && echo "dual" > "$p/port_type" 2>/dev/null || true
+    done
+    echo "[+] Requested USB-C Dual-Role (DRP) mode"
+}
+
 case "$MODE" in
     status)
         show_status
@@ -70,8 +79,12 @@ case "$MODE" in
         send_test
         exit 0
         ;;
-    ufp)
+    ufp|sink)
         force_ufp
+        exit 0
+        ;;
+    dual|drp)
+        force_dual
         exit 0
         ;;
     reset)
@@ -97,7 +110,7 @@ case "$MODE" in
     adb+hid|hid-only)
         ;;
     *)
-        echo "Usage: $0 [adb+hid|hid-only|ufp|reset|status|test]"
+        echo "Usage: $0 [adb+hid|hid-only|ufp|dual|reset|status|test]"
         exit 1
         ;;
 esac
